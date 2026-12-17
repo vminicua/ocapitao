@@ -273,6 +273,40 @@ button {
   height: 1.45rem;
 }
 
+.cloud-status {
+  position: relative;
+}
+
+.cloud-status__badge {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.35rem;
+  min-width: 1.45rem;
+  height: 1.45rem;
+  padding: 0 0.35rem;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #b45309;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.cloud-status__badge.is-done {
+  padding: 0;
+  background: var(--success);
+}
+
+.cloud-status__badge svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  stroke-width: 3;
+}
+
 .cloud-status__copy {
   display: grid;
   gap: 0.1rem;

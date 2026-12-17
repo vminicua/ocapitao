@@ -35,7 +35,7 @@ env = environ.Env(
     SYNC_API_PASSWORD=(str, ""),
     SYNC_BATCH_SIZE=(int, 50),
     SYNC_HEALTH_TIMEOUT=(int, 2),
-    SYNC_REQUEST_TIMEOUT=(int, 15),
+    SYNC_REQUEST_TIMEOUT=(int, 60),
 )
 
 environ.Env.read_env(ROOT_DIR / ".env")

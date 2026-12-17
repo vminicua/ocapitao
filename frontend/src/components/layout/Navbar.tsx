@@ -7,7 +7,6 @@ interface NavbarProps {
   canGoBack: boolean
   canOpenSettings?: boolean
   onCloudConnect?: (password: string) => Promise<{ ok: boolean; message: string }>
-  onCloudDisconnect?: () => Promise<void>
   onGoBack: () => void
   onLogout: () => void
   onOpenMenu: () => void
@@ -21,7 +20,6 @@ export function Navbar({
   canGoBack,
   canOpenSettings = true,
   onCloudConnect,
-  onCloudDisconnect,
   onGoBack,
   onLogout,
   onOpenMenu,
@@ -38,7 +36,7 @@ export function Navbar({
 
       <div className="app-navbar__right">
         <div className="navbar-session">
-          <CloudStatus compact syncState={syncState} onConnect={onCloudConnect} onDisconnect={onCloudDisconnect} />
+          <CloudStatus compact syncState={syncState} onConnect={onCloudConnect} />
           <div className="navbar-user" title={userName}>
             <div className="navbar-user__icon">
               <AppIcon name="user" className="app-icon" />

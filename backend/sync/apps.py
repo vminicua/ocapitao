@@ -15,7 +15,8 @@ class SyncConfig(AppConfig):
 
         # Database/setup commands must never create network side effects.
         non_serving_commands = {"check", "makemigrations", "migrate", "seed_initial_data", "shell", "test"}
-        if any(command in sys.argv for command in non_serving_commands):
+        is_manage_command = os.path.basename(sys.argv[0]) == "manage.py" and "runserver" not in sys.argv
+        if is_manage_command or any(command in sys.argv for command in non_serving_commands):
             return
 
         # Django's development server imports applications once in the
@@ -46,18 +47,25 @@ class SyncConfig(AppConfig):
             from settings_app.models import Settings
             existing_backups = BackupService().list()
             last_backup_date = existing_backups[0].get("created_at", "")[:10] if existing_backups else None
+            next_sync = 0.0
             while True:
+                pause = 30
                 try:
-                    config = Settings.objects.first()
-                    interval = max(30, config.sync_interval_seconds if config else 300)
-                    if config and config.auto_sync_enabled:
-                        SyncService().sync_pending()
+                    CloudManager.get().ensure_connected()
+                    if time.monotonic() >= next_sync and SyncService().client.is_online():
+                        config = Settings.objects.first()
+                        interval = max(30, config.sync_interval_seconds if config else 300)
+                        result = SyncService().sync_pending() if config and config.auto_sync_enabled else {}
+                        # Se ainda há um lote por enviar, seguir logo em vez de esperar pelo próximo ciclo.
+                        more = result.get("ok") and result.get("synced_count") and SyncService.has_ready_items()
+                        next_sync = time.monotonic() + (0 if more else interval)
+                        pause = 1 if more else 30
                     today = time.strftime("%Y-%m-%d")
                     if today != last_backup_date:
                         BackupService().create(reason="daily")
                         last_backup_date = today
                 except Exception:
-                    interval = 300
-                time.sleep(interval)
+                    next_sync = time.monotonic() + 300
+                time.sleep(pause)
 
         threading.Thread(target=delayed_auto_connect, daemon=True, name="cloud-auto-connect").start()

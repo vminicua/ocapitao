@@ -9,6 +9,9 @@ DATABASES = {
         "PASSWORD": MYSQL_PASSWORD,
         "HOST": MYSQL_HOST,
         "PORT": MYSQL_PORT,
+        # Abrir uma ligação pelo túnel demora segundos, por isso é reaproveitada.
+        "CONN_MAX_AGE": 600,
+        "CONN_HEALTH_CHECKS": True,
         "OPTIONS": {
             "charset": "utf8mb4",
         },

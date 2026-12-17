@@ -26,6 +26,8 @@ export interface SyncState {
   postgres_online?: boolean
   has_cloud_credentials?: boolean
   pending_count: number
+  /** Envios em conflito ou que falharam de vez. */
+  attention_count?: number
   mode: string
   label?: string
   last_error?: string

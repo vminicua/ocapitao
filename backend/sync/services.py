@@ -1,4 +1,6 @@
-from dataclasses import dataclass
+import threading
+import time
+from dataclasses import dataclass, field as dataclass_field
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -74,6 +76,8 @@ IGNORED_IN_COMPARISON = {"id", "sync_status", "updated_at", "created_at", "remot
 class RemoteAPIClient:
     base_url: str = settings.REMOTE_API_BASE_URL
     access_token: str = ""
+    # Uma só ligação para todo o envio: a API cloud reaproveita também a do MySQL, que demora a abrir.
+    session: requests.Session = dataclass_field(default_factory=requests.Session, repr=False)
 
     def is_configured(self) -> bool:
         return bool(self.base_url)
@@ -92,7 +96,7 @@ class RemoteAPIClient:
             return False
 
     def authenticate(self) -> None:
-        response = requests.post(
+        response = self.session.post(
             f"{self.base_url}/auth/token/",
             json={"email": settings.SYNC_API_EMAIL, "password": settings.SYNC_API_PASSWORD},
             timeout=settings.SYNC_REQUEST_TIMEOUT,
@@ -113,7 +117,7 @@ class RemoteAPIClient:
 
     def _send(self, method, path, payload, params):
         headers = {"Authorization": f"Bearer {self.access_token}"} if self.access_token else {}
-        return requests.request(
+        return self.session.request(
             method=method,
             url=f"{self.base_url}/{path.lstrip('/')}",
             json=payload,
@@ -129,6 +133,9 @@ class RemoteAPIClient:
 
 
 class SyncService:
+    _running = threading.Lock()
+    _database_ok_until = 0.0
+
     def __init__(self):
         self.client = RemoteAPIClient()
 
@@ -156,6 +163,7 @@ class SyncService:
 
     def status(self) -> dict:
         pending_count = SyncQueue.objects.filter(status=SyncStatus.PENDING).count()
+        attention_count = SyncQueue.objects.filter(status__in=[SyncQueue.Status.CONFLICT, SyncQueue.Status.FAILED]).count()
 
         if not settings.SYNC_ENABLED:
             database_online, database_error = self._check_database_connection()
@@ -176,7 +184,12 @@ class SyncService:
         database_error = ""
 
         if remote_api_online:
-            database_online, database_error = self._check_database_connection()
+            # Abrir o MySQL pelo túnel demora segundos e a app pergunta o estado a cada poucos segundos.
+            database_online = time.monotonic() < SyncService._database_ok_until
+            if not database_online:
+                database_online, database_error = self._check_database_connection()
+                if database_online:
+                    SyncService._database_ok_until = time.monotonic() + 30
 
         cloud_connected = remote_api_online and database_online
 
@@ -197,12 +210,32 @@ class SyncService:
             "database_online": database_online,
             "postgres_online": database_online,
             "pending_count": pending_count,
+            "attention_count": attention_count,
             "mode": "online" if cloud_connected else "offline",
             "label": label,
             "last_error": last_error,
         }
 
     def sync_pending(self) -> dict:
+        # O envio automático e o botão da app não podem mandar os mesmos registos ao mesmo tempo.
+        if not self._running.acquire(blocking=False):
+            return {"ok": True, "message": "Já está uma sincronização em curso.", "synced_count": 0, "failed_count": 0}
+        try:
+            return self._sync_pending()
+        finally:
+            self._running.release()
+
+    @staticmethod
+    def _ready_items():
+        return SyncQueue.objects.filter(status=SyncStatus.PENDING).filter(
+            Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=timezone.now())
+        )
+
+    @classmethod
+    def has_ready_items(cls) -> bool:
+        return cls._ready_items().exists()
+
+    def _sync_pending(self) -> dict:
         log = SyncLog.objects.create(status=SyncLog.Status.RUNNING, message="Sincronização iniciada.")
         if not settings.SYNC_ENABLED:
             log.status = SyncLog.Status.FAILED
@@ -217,10 +250,8 @@ class SyncService:
             return {"ok": False, "message": log.message}
 
         pull_result = self.pull_remote()
-        now = timezone.now()
         queue_items = list(
-            SyncQueue.objects.filter(status=SyncStatus.PENDING)
-            .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+            self._ready_items()
             .order_by("created_at")[: settings.SYNC_BATCH_SIZE]
         )
         synced_count = 0
@@ -309,7 +340,9 @@ class SyncService:
     def _comparable(payload: dict) -> dict:
         return {
             key: sorted(value) if isinstance(value, list) and all(isinstance(entry, str) for entry in value) else value
-            for key, value in payload.items() if key not in IGNORED_IN_COMPARISON
+            for key, value in payload.items()
+            # O id do utilizador é próprio de cada base; quem o identifica é o email que vai ao lado.
+            if key not in IGNORED_IN_COMPARISON and f"{key}__email" not in payload
         }
 
     @transaction.atomic

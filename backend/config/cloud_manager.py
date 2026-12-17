@@ -116,6 +116,8 @@ class CloudManager:
         transport = client.get_transport()
         if not transport or not transport.is_active():
             raise Exception("Não foi possível estabelecer o transporte SSH.")
+        # Sem isto uma queda de internet só seria notada no envio seguinte.
+        transport.set_keepalive(30)
 
         server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -205,12 +207,13 @@ class CloudManager:
         env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.settings.remote"}
         backend_dir = str(root_dir / "backend")
 
+        # Pelo túnel uma atualização grande leva minutos; cortá-la deixaria a base a meio.
         subprocess.run(
             [str(python), "manage.py", "migrate", "--run-syncdb"],
             cwd=backend_dir,
             env=env,
             capture_output=True,
-            timeout=60,
+            timeout=900,
         )
 
         self._backend_process = subprocess.Popen(
@@ -243,6 +246,15 @@ class CloudManager:
                 except Exception:
                     pass
             self._backend_process = None
+
+    def tunnel_is_open(self) -> bool:
+        transport = self._ssh_client.get_transport() if self._ssh_client else None
+        return bool(transport and transport.is_active())
+
+    def ensure_connected(self):
+        """Volta a ligar depois de uma queda de internet ou de um arranque sem rede."""
+        if not self.tunnel_is_open():
+            self.try_auto_connect()
 
     def try_auto_connect(self):
         """Called at startup if credentials are saved."""

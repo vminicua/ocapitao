@@ -1,6 +1,6 @@
 import Swal from 'sweetalert2'
 
-import { showCloudConnectDialog, showInfoAlert, showSuccessToast } from '../../lib/alerts'
+import { showCloudConnectDialog, showInfoAlert } from '../../lib/alerts'
 import type { SyncState } from '../../types/models'
 import { AppIcon } from './AppIcon'
 
@@ -8,10 +8,9 @@ interface CloudStatusProps {
   compact?: boolean
   syncState: SyncState
   onConnect?: (password: string) => Promise<{ ok: boolean; message: string }>
-  onDisconnect?: () => Promise<void>
 }
 
-export function CloudStatus({ compact = false, syncState, onConnect, onDisconnect }: CloudStatusProps) {
+export function CloudStatus({ compact = false, syncState, onConnect }: CloudStatusProps) {
   const databaseOnline = syncState.database_online ?? syncState.postgres_online ?? false
   const toneClass = compact
     ? syncState.online
@@ -28,28 +27,25 @@ export function CloudStatus({ compact = false, syncState, onConnect, onDisconnec
       ? 'Cloud parcial'
       : 'API local off'
 
+  const attention = syncState.attention_count ?? 0
+  const waiting = syncState.pending_count + attention
+  const waitingLabel = waiting
+    ? `${waiting} ${waiting === 1 ? 'alteração' : 'alterações'} por enviar para a cloud`
+    : 'Tudo sincronizado com a cloud'
+
   async function handleClick() {
     if (databaseOnline) {
-      const result = await Swal.fire({
-        icon: 'success',
+      void Swal.fire({
+        icon: waiting ? 'info' : 'success',
         title: 'Estado da cloud',
         html: `
-          <p><strong>${syncState.label ?? shortLabel}</strong></p>
-          <p>API local: ${syncState.api_online ? 'ligada' : 'desligada'}</p>
-          <p>MySQL: ligado</p>
-          <p>Pendências: ${syncState.pending_count}</p>
+          <p><strong>${waitingLabel}</strong></p>
+          ${waiting ? '<p>São enviadas sozinhas. Pode continuar a trabalhar.</p>' : ''}
+          ${attention ? `<p>${attention} precisam de atenção em Configurações.</p>` : ''}
         `,
         confirmButtonText: 'OK',
         confirmButtonColor: '#17458c',
-        showCancelButton: !!onDisconnect,
-        cancelButtonText: 'Desligar cloud',
-        cancelButtonColor: '#a2533b',
-        reverseButtons: true,
       })
-      if (result.isDismissed && result.dismiss === Swal.DismissReason.cancel && onDisconnect) {
-        await onDisconnect()
-        void showSuccessToast('Cloud desligada.')
-      }
     } else if (onConnect) {
       await showCloudConnectDialog(onConnect)
     } else {
@@ -70,12 +66,20 @@ export function CloudStatus({ compact = false, syncState, onConnect, onDisconnec
     <button
       type="button"
       className={`cloud-status ${compact ? 'cloud-status--compact' : ''} ${toneClass}`}
-      title={syncState.last_error || syncState.label}
+      title={syncState.online || waiting ? waitingLabel : syncState.last_error || syncState.label}
+      aria-label={`${shortLabel}. ${syncState.online || waiting ? waitingLabel : ''}`}
       onClick={() => void handleClick()}
     >
       <div className="cloud-status__icon">
         <AppIcon name="cloud" className="app-icon" />
       </div>
+      {waiting > 0 ? (
+        <span className="cloud-status__badge">{waiting > 99 ? '99+' : waiting}</span>
+      ) : syncState.online ? (
+        <span className="cloud-status__badge is-done">
+          <AppIcon name="check" />
+        </span>
+      ) : null}
       {compact ? null : (
         <div className="cloud-status__copy">
           <strong>{shortLabel}</strong>

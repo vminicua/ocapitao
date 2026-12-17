@@ -13,6 +13,7 @@ interface AppIconProps {
     | 'switch'
     | 'back'
     | 'cloud'
+    | 'check'
     | 'user'
     | 'pin'
   className?: string
@@ -41,6 +42,7 @@ const paths: Record<AppIconProps['name'], string> = {
   back: 'M15 6l-6 6 6 6M9 12h10',
   cloud:
     'M8 18h8a4 4 0 001-7.9A5.5 5.5 0 006.2 9.5 3.5 3.5 0 008 18z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
   user:
     'M12 12a4 4 0 100-8 4 4 0 000 8zm-7 8a7 7 0 0114 0',
   pin:

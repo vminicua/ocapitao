@@ -40,7 +40,6 @@ import {
   createUser,
   deactivateUser,
   deleteStockMovement,
-  disconnectCloud,
   getAppointments,
   getCurrentUser,
   getCurrentCashSession,
@@ -284,6 +283,7 @@ function App() {
   }
 
   const apiOnline = publicSyncState.api_online
+  const sendingToCloud = publicSyncState.online && publicSyncState.pending_count > 0
 
   const refreshPublicHealth = useEffectEvent(async () => {
     try {
@@ -437,9 +437,10 @@ function App() {
     // Enquanto a API local não responde (por exemplo, ao arrancar o computador), tentar mais vezes.
     const timer = window.setInterval(() => {
       void refreshPublicHealth()
-    }, apiOnline ? 30000 : 3000)
+      // Com envios em curso o contador da nuvem desce à vista.
+    }, !apiOnline ? 3000 : sendingToCloud ? 4000 : 15000)
     return () => window.clearInterval(timer)
-  }, [apiOnline])
+  }, [apiOnline, sendingToCloud])
 
   useEffect(() => {
     if (!session.accessToken) {
@@ -566,15 +567,6 @@ function App() {
         // keep polling
       }
     }
-  }
-
-  async function handleCloudDisconnect() {
-    try {
-      await disconnectCloud(session.accessToken!)
-    } catch {
-      // ignore errors on disconnect
-    }
-    await refreshPublicHealth()
   }
 
   async function handleSyncNow() {
@@ -902,7 +894,6 @@ function App() {
         // O estado da ligação é público; sem isto, quem não gere a sync via sempre 'offline'.
         ...appData.syncState,
         ...publicSyncState,
-        pending_count: appData.syncState.pending_count || publicSyncState.pending_count,
       }
     : publicSyncState
   const currentUserName =
@@ -940,7 +931,6 @@ function App() {
           canGoBack={moduleHistory.length > 0}
           canOpenSettings={canOpenSettings}
           onCloudConnect={handleCloudConnect}
-          onCloudDisconnect={handleCloudDisconnect}
           onGoBack={navigateBack}
           onLogout={handleLogout}
           onOpenMenu={navigateHome}

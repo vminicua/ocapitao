@@ -500,14 +500,6 @@ export function connectCloud(accessToken: string, sshPassword: string) {
   )
 }
 
-export function disconnectCloud(accessToken: string) {
-  return request<{ ok: boolean; message: string }>(
-    '/cloud/disconnect/',
-    { method: 'POST', body: JSON.stringify({}) },
-    accessToken,
-  )
-}
-
 export function triggerSyncNow(accessToken: string) {
   return request<{ ok: boolean; message: string; synced_count: number; failed_count: number }>(
     '/sync/run/',

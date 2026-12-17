@@ -192,6 +192,26 @@ class ReplicationTests(TestCase):
         target, payload = service._to_remote(SyncQueue.objects.get(object_id=product.pk))
         self.assertEqual((target, payload["category"]), (str(cloud_id), str(category_cloud_id)))
 
+    def test_status_counts_conflicts_apart_from_pending(self):
+        SyncQueue.objects.all().delete()
+        for state in ("pending", "conflict", "failed"):
+            SyncQueue.objects.create(model_label="bar.Product", object_id=uuid4(), action="update", payload={}, status=state)
+        with patch("sync.services.RemoteAPIClient.is_online", return_value=False):
+            result = SyncService().status()
+        self.assertEqual((result["pending_count"], result["attention_count"]), (1, 2))
+
+    def test_second_sync_waits_for_the_one_in_progress(self):
+        with SyncService._running:
+            result = SyncService().sync_pending()
+        self.assertEqual(result["message"], "Já está uma sincronização em curso.")
+
+    def test_user_ids_of_each_database_are_not_a_difference(self):
+        local = {"department": "bar", "user": 2, "user__email": "egas@teste.local"}
+        self.assertEqual(SyncService._comparable(local), SyncService._comparable({**local, "user": 7}))
+        self.assertNotEqual(
+            SyncService._comparable(local), SyncService._comparable({**local, "user__email": "outro@teste.local"}),
+        )
+
     def test_echo_of_own_upload_is_not_a_conflict(self):
         customer = Customer.objects.create(full_name="Eco", phone="846666666")
         service = SyncService()
