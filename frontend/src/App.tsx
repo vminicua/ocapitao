@@ -3,7 +3,6 @@ import { startTransition, useEffect, useEffectEvent, useState } from 'react'
 import { ModuleMenu } from './components/layout/ModuleMenu'
 import { Navbar } from './components/layout/Navbar'
 import { OnScreenKeyboard } from './components/touch/OnScreenKeyboard'
-import { SplashScreen } from './components/layout/SplashScreen'
 import { LoginScreen } from './features/auth/LoginScreen'
 import { ChangePinScreen } from './features/auth/ChangePinScreen'
 import { BarView } from './features/bar/BarView'
@@ -17,7 +16,11 @@ import { SettingsView } from './features/settings/SettingsView'
 import { CustomersView } from './features/customers/CustomersView'
 import { StockView } from './features/stock/StockView'
 import { showErrorAlert, showSuccessToast, showWarningToast } from './lib/alerts'
+import { errorMessage } from './lib/formatters'
+import { focusSession } from './lib/useSessionManager'
 import {
+  cancelAppointmentSeries,
+  configureAuth,
   connectCloud,
   changePin,
   createAppointment,
@@ -138,6 +141,7 @@ const defaultSettings: AppSettings = {
   id: '', business_name: 'O Capitão', legal_name: '', nuit: '', address: '', city: '', country: 'Moçambique',
   phone: '', email: '', currency_code: 'MZN', currency_symbol: 'MT', timezone: 'Africa/Maputo', tax_rate: 0,
   appointment_slot_minutes: 30, receipt_header: '', receipt_footer: '', printer_name: '', business_hours: '',
+  opening_time: '08:00', closing_time: '22:00', closed_weekdays: [],
   backup_folder: '', ssh_tunnel_command: '', sync_interval_seconds: 60, auto_sync_enabled: false,
   enable_barbershop_module: true, enable_bar_module: true, enable_carwash_module: true, enable_pos_module: true,
   enable_reports_module: true, allow_walk_in: true, enable_low_stock_alerts: true, allow_negative_stock: false,
@@ -211,6 +215,10 @@ function readStoredSession(): AuthSession {
   }
 }
 
+function latest<T>(result: PromiseSettledResult<T | undefined>, previous: T): T {
+  return result.status === 'fulfilled' && result.value !== undefined ? result.value : previous
+}
+
 function hasAnyPermission(user: AuthUser | null, permissionCodes: string[]) {
   if (!user) {
     return false
@@ -267,13 +275,14 @@ function App() {
     label: 'A verificar serviços locais',
     last_error: 'Ainda estamos a validar a API local e a cloud.',
   })
-  const [showSplash, setShowSplash] = useState(true)
   const [session, setSession] = useState<AuthSession>(readStoredSession)
 
   const persistSession = (nextSession: AuthSession) => {
     setSession(nextSession)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession))
   }
+
+  const apiOnline = publicSyncState.api_online
 
   const refreshPublicHealth = useEffectEvent(async () => {
     try {
@@ -341,57 +350,48 @@ function App() {
       getSyncQueue(accessToken),
     ])
 
+    const stored = readStoredSession()
+    if (!stored.user || (userResult.status === 'fulfilled' && userResult.value.id !== stored.user.id)) {
+      // O utilizador saiu ou trocou enquanto os dados chegavam.
+      return
+    }
+
     const failures = [
-      userResult,
-      dashboardResult,
-      productsResult,
-      productCategoriesResult,
-      serviceCategoriesResult,
-      stockMovementsResult,
-      servicesResult,
-      customersResult,
-      appointmentsResult,
-      vehiclesResult,
-      settingsResult,
-      syncResult,
-      permissionsResult,
-      rolesResult,
-      usersResult,
-      salesResult,
-      cashSessionResult,
-      employeesResult,
-      commissionsResult,
-      backupsResult,
-      syncQueueResult,
+      userResult, dashboardResult, productsResult, productCategoriesResult, serviceCategoriesResult,
+      stockMovementsResult, servicesResult, customersResult, appointmentsResult, vehiclesResult, settingsResult,
+      syncResult, permissionsResult, rolesResult, usersResult, salesResult, cashSessionResult, employeesResult,
+      commissionsResult, backupsResult, syncQueueResult,
     ].filter((item) => item.status === 'rejected').length
 
-    setAppData({
-      dashboard: dashboardResult.status === 'fulfilled' ? dashboardResult.value : emptyDashboard,
-      products: productsResult.status === 'fulfilled' ? productsResult.value : [],
-      productCategories: productCategoriesResult.status === 'fulfilled' ? productCategoriesResult.value : [],
-      serviceCategories: serviceCategoriesResult.status === 'fulfilled' ? serviceCategoriesResult.value : [],
-      stockMovements: stockMovementsResult.status === 'fulfilled' ? stockMovementsResult.value : [],
-      services: servicesResult.status === 'fulfilled' ? servicesResult.value : [],
-      customers: customersResult.status === 'fulfilled' ? customersResult.value : [],
-      appointments: appointmentsResult.status === 'fulfilled' ? appointmentsResult.value : [],
-      vehicles: vehiclesResult.status === 'fulfilled' ? vehiclesResult.value : [],
-      settings: settingsResult.status === 'fulfilled' && settingsResult.value ? settingsResult.value : defaultSettings,
-      syncState: syncResult.status === 'fulfilled' ? syncResult.value : offlineSyncState,
-      permissions: permissionsResult.status === 'fulfilled' ? permissionsResult.value : [],
-      roles: rolesResult.status === 'fulfilled' ? rolesResult.value : [],
-      users: usersResult.status === 'fulfilled' ? usersResult.value : [],
-      sales: salesResult.status === 'fulfilled' ? salesResult.value : [],
-      cashSession: cashSessionResult.status === 'fulfilled' ? cashSessionResult.value : null,
-      employees: employeesResult.status === 'fulfilled' ? employeesResult.value : [],
-      commissions: commissionsResult.status === 'fulfilled' ? commissionsResult.value : [],
-      backups: backupsResult.status === 'fulfilled' ? backupsResult.value : [],
-      syncQueue: syncQueueResult.status === 'fulfilled' ? syncQueueResult.value : [],
-    })
-    setTransactions(salesResult.status === 'fulfilled' ? salesResult.value.map(saleToTransaction) : [])
+    // Um pedido falhado mantém os últimos dados conhecidos em vez de esvaziar o ecrã.
+    setAppData((current) => ({
+      dashboard: latest(dashboardResult, current.dashboard),
+      products: latest(productsResult, current.products),
+      productCategories: latest(productCategoriesResult, current.productCategories),
+      serviceCategories: latest(serviceCategoriesResult, current.serviceCategories),
+      stockMovements: latest(stockMovementsResult, current.stockMovements),
+      services: latest(servicesResult, current.services),
+      customers: latest(customersResult, current.customers),
+      appointments: latest(appointmentsResult, current.appointments),
+      vehicles: latest(vehiclesResult, current.vehicles),
+      settings: latest(settingsResult, current.settings),
+      syncState: latest(syncResult, current.syncState),
+      permissions: latest(permissionsResult, current.permissions),
+      roles: latest(rolesResult, current.roles),
+      users: latest(usersResult, current.users),
+      sales: latest(salesResult, current.sales),
+      cashSession: latest(cashSessionResult, current.cashSession),
+      employees: latest(employeesResult, current.employees),
+      commissions: latest(commissionsResult, current.commissions),
+      backups: latest(backupsResult, current.backups),
+      syncQueue: latest(syncQueueResult, current.syncQueue),
+    }))
+    if (salesResult.status === 'fulfilled') setTransactions(salesResult.value.map(saleToTransaction))
 
     if (userResult.status === 'fulfilled') {
       setSession((current) => {
-        const nextSession = { ...current, accessToken, user: userResult.value }
+        if (!current.accessToken) return current
+        const nextSession = { ...current, user: userResult.value }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession))
         return nextSession
       })
@@ -404,7 +404,7 @@ function App() {
     )
   })
 
-  const runWithReload = useEffectEvent(async (action: (accessToken: string) => Promise<unknown>) => {
+  const runWithReload = useEffectEvent(async <T,>(action: (accessToken: string) => Promise<T>): Promise<T> => {
     const accessToken = session.accessToken
     if (!accessToken) {
       throw new Error('Sessão expirada.')
@@ -416,24 +416,37 @@ function App() {
   })
 
   useEffect(() => {
-    void refreshPublicHealth()
-    const timer = window.setInterval(() => {
-      void refreshPublicHealth()
-    }, 30000)
-    return () => window.clearInterval(timer)
-  }, [])
+    configureAuth(session.accessToken ? {
+      refreshToken: session.refreshToken,
+      onRefreshed: (accessToken) => setSession((current) => {
+        if (!current.accessToken) return current
+        const nextSession = { ...current, accessToken }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSession))
+        return nextSession
+      }),
+      onExpired: () => {
+        handleLogout()
+        void showWarningToast('A sessão expirou. Entre novamente.')
+      },
+    } : null)
+  })
 
   useEffect(() => {
-    const splashTimer = window.setTimeout(() => setShowSplash(false), 1900)
-    return () => window.clearTimeout(splashTimer)
-  }, [])
+    void refreshPublicHealth()
+    // Enquanto a API local não responde (por exemplo, ao arrancar o computador), tentar mais vezes.
+    const timer = window.setInterval(() => {
+      void refreshPublicHealth()
+    }, apiOnline ? 30000 : 3000)
+    return () => window.clearInterval(timer)
+  }, [apiOnline])
 
   useEffect(() => {
     if (!session.accessToken) {
       return
     }
+    // Volta a carregar quando a API local passa a responder.
     void loadApplicationData(session.accessToken)
-  }, [session.accessToken])
+  }, [session.accessToken, apiOnline])
 
   useEffect(() => {
     if (!session.accessToken) {
@@ -488,7 +501,7 @@ function App() {
       } else {
         void showErrorAlert(
           'Não foi possível entrar',
-          'Confirme as credenciais e volte a tentar.',
+          errorMessage(error, 'Confirme o PIN e volte a tentar.'),
         )
       }
       console.error(error)
@@ -507,6 +520,7 @@ function App() {
     setActiveModule('menu')
     setModuleHistory([])
     setAppData(emptyData)
+    setTransactions([])
     setMessage('Sessão terminada.')
   }
 
@@ -519,6 +533,8 @@ function App() {
     })
     setActiveModule('menu')
     setModuleHistory([])
+    setAppData(emptyData)
+    setTransactions([])
     setMessage('Escolha outro utilizador para continuar.')
   }
 
@@ -588,7 +604,7 @@ function App() {
   }
 
   async function handleTransactionComplete(transaction: Transaction) {
-    await runWithReload((accessToken) => completeSale(accessToken, {
+    const sale = await runWithReload((accessToken) => completeSale(accessToken, {
       department: transaction.source,
       label: transaction.label,
       customer_name: transaction.customer_name ?? '',
@@ -606,6 +622,7 @@ function App() {
       })),
     }))
     void showSuccessToast(`Pagamento de "${transaction.label}" registado — ${transaction.payment_method}.`)
+    return sale
   }
 
   async function handleChangePin(currentPin: string, newPin: string) {
@@ -617,10 +634,18 @@ function App() {
       handleLogout()
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Não foi possível alterar o PIN', 'Confirme o PIN atual e escolha um novo PIN menos previsível.')
+      void showErrorAlert('Não foi possível alterar o PIN', errorMessage(error))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function handleStartAppointment(id: string) {
+    const result = await runWithReload((accessToken) => startAppointment(accessToken, id))
+    const { department } = result.appointment
+    focusSession(department, result.operational_session_id)
+    void showSuccessToast('Atendimento iniciado. A conta já está aberta.')
+    if (visibleModules.includes(department)) navigateTo(department)
   }
 
   async function handleOpenCash(openingAmount: number) {
@@ -786,7 +811,12 @@ function App() {
             employees={appData.employees}
             services={appData.services}
             onSave={(payload, id) => canManageAppointments ? runWithReload((token) => id ? updateAppointment(token, id, payload) : createAppointment(token, payload)) : Promise.reject(new Error('Sem permissão para gerir agenda.'))}
-            onStart={(id) => canManageAppointments ? runWithReload((token) => startAppointment(token, id)) : Promise.reject(new Error('Sem permissão para iniciar atendimentos.'))}
+            accessToken={session.accessToken ?? ''}
+            settings={appData.settings}
+            canManageCustomers={canManageCustomers}
+            onStart={handleStartAppointment}
+            onCancelSeries={(id, reason) => runWithReload((token) => cancelAppointmentSeries(token, id, reason))}
+            onCreateCustomer={(payload) => createCustomer(session.accessToken ?? '', payload)}
           />
         )
       case 'reports':
@@ -847,8 +877,10 @@ function App() {
 
   const currentSyncState = session.user
     ? {
+        // O estado da ligação é público; sem isto, quem não gere a sync via sempre 'offline'.
         ...appData.syncState,
-        api_online: publicSyncState.api_online,
+        ...publicSyncState,
+        pending_count: appData.syncState.pending_count || publicSyncState.pending_count,
       }
     : publicSyncState
   const currentUserName =
@@ -856,16 +888,6 @@ function App() {
     [session.user?.first_name, session.user?.last_name].filter(Boolean).join(' ').trim() ||
     session.user?.username ||
     'Utilizador'
-
-  const splashCloudStatus = publicSyncState.database_online
-    ? 'connected'
-    : publicSyncState.has_cloud_credentials
-      ? 'connecting'
-      : 'offline'
-
-  if (showSplash) {
-    return <SplashScreen cloudStatus={splashCloudStatus} />
-  }
 
   if (!session.user) {
     return (

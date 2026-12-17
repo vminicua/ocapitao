@@ -1,3 +1,4 @@
+import { errorMessage } from '../../lib/formatters'
 import { useCallback, useEffect, useState } from "react";
 import {
   getLoyaltyPrograms,
@@ -31,7 +32,7 @@ export function LoyaltySettings({
   }, [accessToken]);
   useEffect(() => {
     void load().catch((error) =>
-      showErrorAlert("Falha ao carregar fidelização", String(error)),
+      showErrorAlert("Falha ao carregar fidelização", errorMessage(error)),
     );
   }, [load]);
   const createCampaign = async () => {
@@ -55,7 +56,7 @@ export function LoyaltySettings({
       await load();
       showSuccessToast("Campanha criada.");
     } catch (error) {
-      showErrorAlert("Não foi possível criar a campanha", String(error));
+      showErrorAlert("Não foi possível criar a campanha", errorMessage(error));
     }
   };
   const ensureProgram = async () => {
@@ -75,7 +76,7 @@ export function LoyaltySettings({
       await load();
       showSuccessToast("Programa de pontos guardado.");
     } catch (error) {
-      showErrorAlert("Não foi possível guardar", String(error));
+      showErrorAlert("Não foi possível guardar", errorMessage(error));
     }
   };
   return (

@@ -188,7 +188,7 @@ class PurchaseOrderItemSerializer(SyncableModelSerializer):
         return attrs
 
     def _refresh_subtotal(self, order):
-        total = sum((item.quantity_ordered * item.unit_cost for item in order.items.all()), Decimal("0"))
+        total = sum((item.quantity_ordered * item.unit_cost for item in order.items.filter(deleted_at__isnull=True)), Decimal("0"))
         order.subtotal = total
         order.save(update_fields=["subtotal", "updated_at"])
 

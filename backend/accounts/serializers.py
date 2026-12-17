@@ -28,6 +28,16 @@ class RoleSerializer(SyncableModelSerializer):
         model = Role
         fields = "__all__"
 
+    def validate_permission_ids(self, permissions):
+        actor = getattr(self.context.get("request"), "user", None)
+        if getattr(actor, "is_superuser", False):
+            return permissions
+        held = set(actor.role.permissions.values_list("pk", flat=True)) if getattr(actor, "role", None) else set()
+        current = set(self.instance.permissions.values_list("pk", flat=True)) if self.instance else set()
+        if any(permission.pk not in held | current for permission in permissions):
+            raise serializers.ValidationError("Não pode atribuir permissões que o seu próprio perfil não tem.")
+        return permissions
+
 
 class UserSerializer(serializers.ModelSerializer):
     display_name = serializers.SerializerMethodField()

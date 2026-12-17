@@ -27,3 +27,7 @@ class AnalyticsTests(APITestCase):
         self.client.force_authenticate(user)
         self.assertEqual(self.client.get("/api/reports/analytics/").status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get("/api/reports/analytics/?export=csv").status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_invalid_dates_are_rejected(self):
+        self.client.force_authenticate(User.objects.create_superuser(email="datas@test.local", password="1122"))
+        self.assertEqual(self.client.get("/api/reports/analytics/?date_from=ontem").status_code, 400)

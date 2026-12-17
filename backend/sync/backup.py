@@ -1,6 +1,5 @@
 import hashlib
 import json
-import shutil
 import sqlite3
 from contextlib import closing
 from datetime import datetime
@@ -56,7 +55,10 @@ class BackupService:
         safety = self.create(reason="pre_restore", prune=False)
         destination = Path(settings.DATABASES["default"]["NAME"]).resolve()
         connections.close_all()
-        shutil.copy2(source, destination)
+        # A API de backup respeita os bloqueios do SQLite; copiar o ficheiro por cima
+        # de uma base aberta por outra thread pode corrompê-la.
+        with closing(sqlite3.connect(source)) as source_db, closing(sqlite3.connect(destination)) as target_db:
+            source_db.backup(target_db)
         self._prune()
         return {"restored": filename, "safety_backup": safety["file"]}
 

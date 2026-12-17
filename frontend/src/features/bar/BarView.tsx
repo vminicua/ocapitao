@@ -4,16 +4,16 @@ import { CalculatorModal } from '../../components/modals/CalculatorModal'
 import { PaymentModal } from '../../components/modals/PaymentModal'
 import { ClientAutocomplete } from '../../components/shared/ClientAutocomplete'
 import { SplitMergeModal } from '../../components/modals/SplitMergeModal'
-import { formatCurrency, toNumber } from '../../lib/formatters'
+import { accountLabel, formatCurrency, toNumber } from '../../lib/formatters'
 import { useSessionManager } from '../../lib/useSessionManager'
-import type { Customer, EmployeeRecord, PosCartItem, Product, Transaction } from '../../types/models'
+import type { Customer, EmployeeRecord, PosCartItem, Product, SaleRecord, Transaction } from '../../types/models'
 
 interface BarViewProps {
   accessToken: string
   products: Product[]
   customers: Customer[]
   employees: EmployeeRecord[]
-  onTransactionComplete: (transaction: Transaction) => Promise<void>
+  onTransactionComplete: (transaction: Transaction) => Promise<SaleRecord>
   canApplyDiscount: boolean
 }
 
@@ -49,7 +49,7 @@ export function BarView({ accessToken, products, customers, employees, onTransac
   const currentCategory = categories.some((category) => category.key === selectedCategory)
     ? selectedCategory
     : categories[0]?.key ?? ''
-  const visibleProducts = (grouped[currentCategory] ?? []).filter((product) =>
+  const visibleProducts = (search ? activeProducts : grouped[currentCategory] ?? []).filter((product) =>
     !search || product.name.toLowerCase().includes(search.toLowerCase()),
   )
 
@@ -72,16 +72,14 @@ export function BarView({ accessToken, products, customers, employees, onTransac
     sm.addItem(sm.activeId, item)
   }
 
-  async function handleConfirmPayment(method: string, discount: number, _received: number) {
+  async function handleConfirmPayment(method: string, discount: number, note: string) {
     const t: Transaction = {
       id: `txn-bar-${Date.now()}`,
       operational_session_id: sm.active.id,
       customer_name: sm.active.clientName,
       customer_id: sm.active.customerId,
       responsible_employee_id: sm.active.responsibleId,
-      label: sm.active.clientName
-        ? `${sm.active.label} — ${sm.active.clientName}`
-        : sm.active.label,
+      label: accountLabel(sm.active.label, sm.active.clientName),
       source: 'bar',
       items: sm.active.items,
       payment_method: method,
@@ -90,10 +88,11 @@ export function BarView({ accessToken, products, customers, employees, onTransac
       total: Math.max(0, subtotal - discount),
       created_at: Date.now(),
       status: method === 'Crédito' ? 'pending' : 'completed',
+      note,
     }
-    await onTransactionComplete(t)
-    sm.closeSession(sm.activeId)
-    setShowPayment(false)
+    const sale = await onTransactionComplete(t)
+    sm.closeSession(sm.active.id)
+    return sale
   }
 
   return (
@@ -206,7 +205,7 @@ export function BarView({ accessToken, products, customers, employees, onTransac
                   ))}
                 </div>
                 <div className="dept-catalog-section">
-                  <h4 className="dept-catalog-section__title">{currentCategory}</h4>
+                  <h4 className="dept-catalog-section__title">{search ? 'Resultados' : currentCategory}</h4>
                   <div className="dept-product-list">
                     {visibleProducts.map((product) => (
                       <button key={product.id} type="button" className="dept-product-list__item" onClick={() => handleAdd(product)}>
@@ -263,7 +262,7 @@ export function BarView({ accessToken, products, customers, employees, onTransac
               <option value="">Empregado responsável</option>
               {employees.filter(e => e.is_active_employee && (e.department === 'bar' || e.department === 'management')).map(e => <option key={e.id} value={e.id}>{e.user.display_name || e.user.email}</option>)}
             </select>
-            <select className="touch-input" value={sm.active.status ?? 'open'} onChange={(e) => sm.setMeta(sm.activeId, { status: e.target.value as typeof sm.active.status })}><option value="open">Livre / aberta</option><option value="waiting">Ocupada</option><option value="in_progress">Em atendimento</option><option value="awaiting_payment">Aguardando pagamento</option></select>
+            <select className="touch-input" value={sm.active.status ?? 'open'} onChange={(e) => sm.setMeta(sm.activeId, { status: e.target.value as typeof sm.active.status })}><option value="open">Livre / aberta</option><option value="waiting">Ocupada</option><option value="in_progress">Em atendimento</option><option value="paused">Pausada</option><option value="awaiting_payment">Aguardando pagamento</option></select>
           </div>
 
           <div className="dept-cart-items">
@@ -344,10 +343,11 @@ export function BarView({ accessToken, products, customers, employees, onTransac
 
       {showPayment && (
         <PaymentModal
-          label={sm.active.clientName ? `${sm.active.label} — ${sm.active.clientName}` : sm.active.label}
+          label={accountLabel(sm.active.label, sm.active.clientName)}
           source="bar"
           items={sm.active.items}
           initialDiscount={sm.active.discount}
+          canApplyDiscount={canApplyDiscount}
           onConfirm={handleConfirmPayment}
           onClose={() => setShowPayment(false)}
         />

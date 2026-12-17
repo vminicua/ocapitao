@@ -10,10 +10,18 @@ import {
   saveSupplier,
 } from "../../lib/api";
 import { showErrorAlert, showSuccessToast } from "../../lib/alerts";
-import { formatCurrency } from "../../lib/formatters";
+import { errorMessage, formatCurrency } from "../../lib/formatters";
 import type { Product } from "../../types/models";
 
 type Row = Record<string, unknown>;
+
+const ORDER_STATUS: Record<string, string> = {
+  draft: "Rascunho",
+  ordered: "Encomendada",
+  partial: "Recebida em parte",
+  received: "Recebida",
+  cancelled: "Cancelada",
+};
 export function InventoryAdvanced({
   accessToken,
   products,
@@ -47,7 +55,7 @@ export function InventoryAdvanced({
   }, [accessToken]);
   useEffect(() => {
     void load().catch((error) =>
-      showErrorAlert("Inventário avançado", String(error)),
+      showErrorAlert("Inventário avançado", errorMessage(error)),
     );
   }, [load]);
   const createSupplier = async () => {
@@ -56,7 +64,7 @@ export function InventoryAdvanced({
       setSupplierName("");
       await load();
     } catch (error) {
-      showErrorAlert("Fornecedor inválido", String(error));
+      showErrorAlert("Fornecedor inválido", errorMessage(error));
     }
   };
   const createLocation = async () => {
@@ -69,10 +77,15 @@ export function InventoryAdvanced({
       setLocationName("");
       await load();
     } catch (error) {
-      showErrorAlert("Localização inválida", String(error));
+      showErrorAlert("Localização inválida", errorMessage(error));
     }
   };
   const createOrder = async () => {
+    // Validar antes: a encomenda e o artigo são gravados em dois passos.
+    if (!(Number(quantity) > 0) || cost === "" || Number(cost) < 0) {
+      void showErrorAlert("Dados inválidos", "Indique uma quantidade acima de zero e um custo válido.");
+      return;
+    }
     try {
       const number = `PO-${Date.now()}`;
       const order = (await savePurchaseOrder(accessToken, {
@@ -90,7 +103,7 @@ export function InventoryAdvanced({
       await load();
       showSuccessToast(`Encomenda ${number} criada.`);
     } catch (error) {
-      showErrorAlert("Não foi possível criar a encomenda", String(error));
+      showErrorAlert("Não foi possível criar a encomenda", errorMessage(error));
     }
   };
   const receive = async (order: Row) => {
@@ -109,7 +122,7 @@ export function InventoryAdvanced({
       await load();
       showSuccessToast("Mercadoria recebida e stock atualizado.");
     } catch (error) {
-      showErrorAlert("Falha na receção", String(error));
+      showErrorAlert("Falha na receção", errorMessage(error));
     }
   };
   return (
@@ -246,7 +259,7 @@ export function InventoryAdvanced({
                   · {formatCurrency(order.subtotal as string)}
                 </small>
               </div>
-              <span className="chip">{String(order.status)}</span>
+              <span className="chip">{ORDER_STATUS[String(order.status)] ?? String(order.status)}</span>
               {canManage && !["received", "cancelled"].includes(String(order.status)) && (
                 <button
                   className="primary-button"

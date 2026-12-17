@@ -1,11 +1,13 @@
 from django.db import models, transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework import status
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from config.common.permissions import RoleBasedPermission
 from config.common.viewsets import SoftDeleteModelViewSet
@@ -41,6 +43,14 @@ class StockMovementViewSet(SoftDeleteModelViewSet):
         return queryset
 
     def perform_destroy(self, instance):
+        if instance.reference_type == StockMovement.ReferenceType.SALE:
+            from pos.models import Sale
+            try:
+                sale_exists = Sale.objects.filter(pk=UUID(instance.reference_code)).exists()
+            except ValueError:
+                sale_exists = False
+            if sale_exists:
+                raise ValidationError("Este movimento pertence a uma venda. Cancele a venda para repor o stock.")
         latest_movement = (
             StockMovement.objects.filter(product=instance.product, deleted_at__isnull=True)
             .order_by("-created_at", "-updated_at")
@@ -92,23 +102,26 @@ class PurchaseOrderViewSet(InventoryManageViewSet):
     @action(detail=True, methods=["post"])
     def receive(self, request, pk=None):
         with transaction.atomic():
-            order = PurchaseOrder.objects.select_for_update().get(pk=pk, deleted_at__isnull=True)
+            order = get_object_or_404(PurchaseOrder.objects.select_for_update(), pk=pk, deleted_at__isnull=True)
             if order.status in [PurchaseOrder.Status.RECEIVED, PurchaseOrder.Status.CANCELLED]:
                 raise ValidationError("Esta encomenda não pode receber mercadoria.")
             receipts = (request.data or {}).get("items", [])
             if not receipts:
                 raise ValidationError({"items": "Informe os artigos recebidos."})
             for receipt in receipts:
-                item = PurchaseOrderItem.objects.select_for_update().select_related("product").get(pk=receipt.get("item_id"), order=order)
-                quantity = Decimal(str(receipt.get("quantity", "0")))
-                if quantity <= 0 or item.quantity_received + quantity > item.quantity_ordered:
+                item = get_object_or_404(PurchaseOrderItem.objects.select_for_update().select_related("product"), pk=receipt.get("item_id"), order=order, deleted_at__isnull=True)
+                try:
+                    quantity = Decimal(str(receipt.get("quantity", "0")))
+                except InvalidOperation:
+                    quantity = Decimal("0")
+                if not quantity.is_finite() or quantity <= 0 or item.quantity_received + quantity > item.quantity_ordered:
                     raise ValidationError({"quantity": f"Quantidade inválida para {item.product.name}."})
                 product = item.product.__class__.objects.select_for_update().get(pk=item.product_id)
                 before = product.stock_quantity
                 new_received = item.quantity_received + quantity
                 total_cost = product.cost_price * before + item.unit_cost * quantity
                 product.stock_quantity = before + quantity
-                product.cost_price = total_cost / product.stock_quantity if product.stock_quantity else item.unit_cost
+                product.cost_price = (total_cost / product.stock_quantity if before > 0 else item.unit_cost).quantize(Decimal("0.01"))
                 product.save(update_fields=["stock_quantity", "cost_price", "updated_at"])
                 item.quantity_received = new_received
                 item.save(update_fields=["quantity_received", "updated_at"])
@@ -121,7 +134,7 @@ class PurchaseOrderViewSet(InventoryManageViewSet):
                     lot, _ = StockLot.objects.get_or_create(product=product, location=order.location, lot_number=lot_number, defaults={"expiry_date": receipt.get("expiry_date") or None, "unit_cost": item.unit_cost})
                     lot.quantity += quantity
                     lot.save()
-            complete = not order.items.filter(quantity_received__lt=models.F("quantity_ordered")).exists()
+            complete = not order.items.filter(deleted_at__isnull=True, quantity_received__lt=models.F("quantity_ordered")).exists()
             order.status = PurchaseOrder.Status.RECEIVED if complete else PurchaseOrder.Status.PARTIAL
             order.save(update_fields=["status", "updated_at"])
         return Response(self.get_serializer(order).data)
@@ -146,17 +159,19 @@ class StockCountViewSet(InventoryManageViewSet):
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
         with transaction.atomic():
-            count = StockCount.objects.select_for_update().get(pk=pk, status__in=[StockCount.Status.OPEN, StockCount.Status.SUBMITTED])
-            for line in count.lines.select_related("product"):
+            count = get_object_or_404(StockCount.objects.select_for_update(), pk=pk, status__in=[StockCount.Status.OPEN, StockCount.Status.SUBMITTED])
+            for line in count.lines.filter(deleted_at__isnull=True).select_related("product"):
                 balance, _ = StockBalance.objects.select_for_update().get_or_create(product=line.product, location=count.location)
-                difference = line.counted_quantity - balance.quantity
+                # A diferença é face ao esperado na contagem: o stock pode ainda não estar
+                # atribuído a uma localização, e o saldo local não acompanha as vendas.
+                difference = line.counted_quantity - line.expected_quantity
                 if difference:
                     before = line.product.stock_quantity
                     line.product.stock_quantity += difference
                     line.product.save(update_fields=["stock_quantity", "updated_at"])
                     StockMovement.objects.create(product=line.product, movement_type=StockMovement.MovementType.ADJUSTMENT, reference_type=StockMovement.ReferenceType.ADJUSTMENT, reference_code=str(count.id), quantity=line.product.stock_quantity, stock_before=before, stock_after=line.product.stock_quantity, notes="Aprovação de contagem física", created_by=request.user)
-                    balance.quantity = line.counted_quantity
-                    balance.save()
+                balance.quantity = line.counted_quantity
+                balance.save()
             count.status = StockCount.Status.APPROVED
             count.approved_by = request.user
             count.counted_at = timezone.now()

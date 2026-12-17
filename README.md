@@ -61,6 +61,22 @@ Também existe o atalho:
 .\scripts\open_ssh_tunnel.ps1
 ```
 
+## Arranque rápido
+
+Duplo clique em `Iniciar O Capitao.cmd`. Arranca a API local e abre a app: em janela própria se houver Rust,
+ou no browser (`http://localhost:1420`) se não houver.
+
+## Tabela de preços
+
+Os serviços da barbearia e os preços oficiais estão em `backend/barbershop/menu.py`. Para os repor na base de dados:
+
+```powershell
+cd backend
+..\.venv\Scripts\python manage.py aplicar_menu
+```
+
+O comando atualiza os preços, mantém as durações já ajustadas e desativa os serviços de barbearia fora do menu.
+
 ## Rodar o backend local com SQLite
 
 ```powershell

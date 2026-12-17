@@ -109,8 +109,8 @@ class EmployeeViewSet(SoftDeleteModelViewSet):
     serializer_class = EmployeeSerializer
     permission_classes = [IsAuthenticated, RoleBasedPermission]
     allowed_permissions = {
-        "list": ["users.view", "users.manage", "barbershop.view", "barbershop.manage", "bar.view", "bar.manage", "carwash.view", "carwash.manage"],
-        "retrieve": ["users.view", "users.manage", "barbershop.view", "barbershop.manage", "bar.view", "bar.manage", "carwash.view", "carwash.manage"],
+        "list": ["users.view", "users.manage", "barbershop.view", "barbershop.manage", "bar.view", "bar.manage", "carwash.view", "carwash.manage", "appointments.view", "appointments.manage"],
+        "retrieve": ["users.view", "users.manage", "barbershop.view", "barbershop.manage", "bar.view", "bar.manage", "carwash.view", "carwash.manage", "appointments.view", "appointments.manage"],
         "create": ["users.manage"],
         "update": ["users.manage"],
         "partial_update": ["users.manage"],

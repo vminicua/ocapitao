@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { formatCurrency, toNumber } from '../../lib/formatters'
-import type { PosCartItem } from '../../types/models'
+import type { PosCartItem, SaleRecord } from '../../types/models'
 
 const METHODS = ['Dinheiro', 'Cartão', 'M-Pesa', 'Transferência', 'Crédito', 'Outro']
 
@@ -21,17 +22,19 @@ interface PaymentModalProps {
   source: 'bar' | 'barbershop' | 'carwash'
   items: PosCartItem[]
   initialDiscount?: number
-  onConfirm: (method: string, discount: number, received: number) => Promise<void>
+  canApplyDiscount?: boolean
+  onConfirm: (method: string, discount: number, note: string) => Promise<SaleRecord>
   onClose: () => void
 }
 
 type Phase = 'input' | 'receipt'
 
 export function PaymentModal({
-  label,
+  label: currentLabel,
   source,
-  items,
+  items: currentItems,
   initialDiscount = 0,
+  canApplyDiscount = true,
   onConfirm,
   onClose,
 }: PaymentModalProps) {
@@ -44,9 +47,14 @@ export function PaymentModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const subtotal = items.reduce((s, i) => s + i.price * i.quantity, 0)
-  const discount = Math.min(toNumber(discountStr), subtotal)
-  const total = subtotal - discount
+  // Depois de pagar, a conta fecha-se por trás: o recibo mostra o que o servidor registou.
+  const [paid, setPaid] = useState<{ label: string; items: PosCartItem[]; sale: SaleRecord } | null>(null)
+  const label = paid?.label ?? currentLabel
+  const items = paid?.items ?? currentItems
+
+  const subtotal = paid ? toNumber(paid.sale.subtotal) : items.reduce((s, i) => s + i.price * i.quantity, 0)
+  const discount = paid ? toNumber(paid.sale.discount_amount) : Math.min(Math.max(0, toNumber(discountStr)), subtotal)
+  const total = paid ? toNumber(paid.sale.total_amount) : subtotal - discount
   const received = toNumber(receivedStr)
   const troco = method === 'Dinheiro' && received > 0 ? received - total : 0
   const trocoOk = method !== 'Dinheiro' || received <= 0 || received >= total
@@ -67,8 +75,9 @@ export function PaymentModal({
     setSaving(true)
     setError('')
     try {
-      await onConfirm(method, discount, received)
-      setPaidAt(Date.now())
+      const sale = await onConfirm(method, discount, note.trim())
+      setPaid({ label: currentLabel, items: currentItems, sale })
+      setPaidAt(new Date(sale.created_at).getTime())
       setPhase('receipt')
       if (autoPrint && !isCredit) setTimeout(() => window.print(), 200)
     } catch (reason) {
@@ -78,16 +87,85 @@ export function PaymentModal({
     }
   }
 
-  useEffect(() => {
-    if (phase !== 'receipt') return
-    const area = document.getElementById('receipt-print-area')
-    if (!area) return
-    area.innerHTML = isCredit
-      ? `<p>DÍVIDA REGISTADA</p><p>${businessName}</p><p>${label}</p><p>${dateStr} ${timeStr}</p><hr><p>Total: ${formatCurrency(total)}</p>${note ? `<p>Nota: ${note}</p>` : ''}<p>Obrigado.</p>`
-      : `<p>${businessName}</p><p>${DEPT_LABEL[source]} · ${dateStr} ${timeStr}</p><p>${label}</p><hr>${items.map((i) => `<div style="display:flex;justify-content:space-between"><span>${i.label} ×${i.quantity}</span><span>${formatCurrency(i.price * i.quantity)}</span></div>`).join('')}<hr>${discount > 0 ? `<div style="display:flex;justify-content:space-between"><span>Desconto</span><span>-${formatCurrency(discount)}</span></div>` : ''}<div style="display:flex;justify-content:space-between;font-weight:700"><span>TOTAL</span><span>${formatCurrency(total)}</span></div><p>${method}</p>${received > 0 ? `<div style="display:flex;justify-content:space-between"><span>Troco</span><span>${formatCurrency(Math.max(0, troco))}</span></div>` : ''}<hr>${receiptFooter ? `<p>${receiptFooter}</p>` : ''}`
-  }, [businessName, dateStr, discount, isCredit, items, label, method, note, phase, receiptFooter, received, source, timeStr, total, troco])
-
   if (phase === 'receipt') {
+    const receipt = (
+      <div className="receipt-preview">
+        {isCredit ? (
+          <>
+            <img className="receipt-logo" src="/branding/ocapitao-preto.svg" alt="" />
+            <div className="receipt-biz">{businessName}</div>
+            {paid?.sale.receipt_number && <div className="receipt-label">{paid.sale.receipt_number}</div>}
+            <div className="receipt-meta">
+              <span>{DEPT_LABEL[source]}</span>
+              <span>{dateStr} {timeStr}</span>
+            </div>
+            <div className="receipt-label">{label}</div>
+            <div className="receipt-divider" />
+            {items.map((item) => (
+              <div key={item.uid} className="receipt-item">
+                <span>{item.label} ×{item.quantity}</span>
+                <span>{formatCurrency(item.price * item.quantity)}</span>
+              </div>
+            ))}
+            <div className="receipt-divider" />
+            <div className="receipt-item receipt-total">
+              <strong>VALOR EM DÍVIDA</strong>
+              <strong style={{ color: '#c2410c' }}>{formatCurrency(total)}</strong>
+            </div>
+            {note && <p style={{ fontSize: '0.8rem', color: '#555', textAlign: 'center', margin: '0.3rem 0 0' }}>Nota: {note}</p>}
+          </>
+        ) : (
+          <>
+            {receiptHeader && <p className="receipt-header-text">{receiptHeader}</p>}
+            <img className="receipt-logo" src="/branding/ocapitao-preto.svg" alt="" />
+            <div className="receipt-biz">{businessName}</div>
+            {paid?.sale.receipt_number && <div className="receipt-label">{paid.sale.receipt_number}</div>}
+            <div className="receipt-meta">
+              <span>{DEPT_LABEL[source]}</span>
+              <span>{dateStr} {timeStr}</span>
+            </div>
+            <div className="receipt-label">{label}</div>
+            <div className="receipt-divider" />
+            {items.map((item) => (
+              <div key={item.uid} className="receipt-item">
+                <span>{item.label} ×{item.quantity}</span>
+                <span>{formatCurrency(item.price * item.quantity)}</span>
+              </div>
+            ))}
+            <div className="receipt-divider" />
+            {discount > 0 && (
+              <div className="receipt-item receipt-item--discount">
+                <span>Desconto</span>
+                <span>−{formatCurrency(discount)}</span>
+              </div>
+            )}
+            <div className="receipt-item receipt-total">
+              <strong>TOTAL</strong>
+              <strong>{formatCurrency(total)}</strong>
+            </div>
+            <div className="receipt-item receipt-item--method">
+              <span>Pagamento</span>
+              <span>{method}</span>
+            </div>
+            {method === 'Dinheiro' && received > 0 && (
+              <>
+                <div className="receipt-item">
+                  <span>Recebido</span>
+                  <span>{formatCurrency(received)}</span>
+                </div>
+                <div className="receipt-item receipt-item--troco">
+                  <strong>Troco</strong>
+                  <strong>{formatCurrency(Math.max(0, troco))}</strong>
+                </div>
+              </>
+            )}
+            <div className="receipt-divider" />
+            {receiptFooter && <p className="receipt-footer-text">{receiptFooter}</p>}
+          </>
+        )}
+      </div>
+    )
+
     return (
       <div className="modal-overlay" onClick={onClose}>
         <div className="modal-panel modal-panel--receipt" onClick={(e) => e.stopPropagation()}>
@@ -103,77 +181,7 @@ export function PaymentModal({
             <button type="button" className="modal-close" onClick={onClose}>✕</button>
           </div>
 
-          <div className="receipt-preview">
-            {isCredit ? (
-              <>
-                <div className="receipt-biz">{businessName}</div>
-                <div className="receipt-meta">
-                  <span>{DEPT_LABEL[source]}</span>
-                  <span>{dateStr} {timeStr}</span>
-                </div>
-                <div className="receipt-label">{label}</div>
-                <div className="receipt-divider" />
-                {items.map((item) => (
-                  <div key={item.uid} className="receipt-item">
-                    <span>{item.label} ×{item.quantity}</span>
-                    <span>{formatCurrency(item.price * item.quantity)}</span>
-                  </div>
-                ))}
-                <div className="receipt-divider" />
-                <div className="receipt-item receipt-total">
-                  <strong>VALOR EM DÍVIDA</strong>
-                  <strong style={{ color: '#c2410c' }}>{formatCurrency(total)}</strong>
-                </div>
-                {note && <p style={{ fontSize: '0.8rem', color: '#555', textAlign: 'center', margin: '0.3rem 0 0' }}>Nota: {note}</p>}
-              </>
-            ) : (
-              <>
-                {receiptHeader && <p className="receipt-header-text">{receiptHeader}</p>}
-                <div className="receipt-biz">{businessName}</div>
-                <div className="receipt-meta">
-                  <span>{DEPT_LABEL[source]}</span>
-                  <span>{dateStr} {timeStr}</span>
-                </div>
-                <div className="receipt-label">{label}</div>
-                <div className="receipt-divider" />
-                {items.map((item) => (
-                  <div key={item.uid} className="receipt-item">
-                    <span>{item.label} ×{item.quantity}</span>
-                    <span>{formatCurrency(item.price * item.quantity)}</span>
-                  </div>
-                ))}
-                <div className="receipt-divider" />
-                {discount > 0 && (
-                  <div className="receipt-item receipt-item--discount">
-                    <span>Desconto</span>
-                    <span>−{formatCurrency(discount)}</span>
-                  </div>
-                )}
-                <div className="receipt-item receipt-total">
-                  <strong>TOTAL</strong>
-                  <strong>{formatCurrency(total)}</strong>
-                </div>
-                <div className="receipt-item receipt-item--method">
-                  <span>Pagamento</span>
-                  <span>{method}</span>
-                </div>
-                {method === 'Dinheiro' && received > 0 && (
-                  <>
-                    <div className="receipt-item">
-                      <span>Recebido</span>
-                      <span>{formatCurrency(received)}</span>
-                    </div>
-                    <div className="receipt-item receipt-item--troco">
-                      <strong>Troco</strong>
-                      <strong>{formatCurrency(Math.max(0, troco))}</strong>
-                    </div>
-                  </>
-                )}
-                <div className="receipt-divider" />
-                {receiptFooter && <p className="receipt-footer-text">{receiptFooter}</p>}
-              </>
-            )}
-          </div>
+          {receipt}
 
           <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
             <button type="button" className="ghost-button" onClick={onClose} style={{ flex: 1 }}>
@@ -187,7 +195,7 @@ export function PaymentModal({
           </div>
         </div>
 
-        <div id="receipt-print-area" aria-hidden="true" />
+        {createPortal(<div id="receipt-print-area" aria-hidden="true">{receipt}</div>, document.body)}
       </div>
     )
   }
@@ -228,6 +236,7 @@ export function PaymentModal({
             min="0"
             max={subtotal}
             value={discountStr}
+            disabled={!canApplyDiscount}
             onChange={(e) => setDiscountStr(e.target.value)}
             style={{ maxWidth: '160px' }}
           />

@@ -202,47 +202,18 @@ button {
   align-items: center;
 }
 
-.brand-mark.is-compact .brand-mark__seal {
-  width: 3rem;
-  height: 3rem;
+.brand-mark__logo {
+  width: 5.5rem;
+  height: 5.5rem;
 }
 
-.brand-mark.is-compact .brand-mark__seal.has-logo {
-  padding: 0.2rem;
+.brand-mark.is-icon-only .brand-mark__logo {
+  width: 3.4rem;
+  height: 3.4rem;
 }
 
 .brand-mark.is-icon-only .brand-mark__copy {
   display: none;
-}
-
-.brand-mark__seal {
-  width: 4.5rem;
-  height: 4.5rem;
-  border-radius: 1.4rem;
-  display: grid;
-  place-items: center;
-  background:
-    linear-gradient(135deg, rgba(31, 95, 191, 0.96), rgba(217, 60, 74, 0.92)),
-    var(--accent);
-  color: white;
-  box-shadow: 0 14px 34px rgba(31, 95, 191, 0.24);
-}
-
-.brand-mark__seal.has-logo {
-  padding: 0.32rem;
-  background: rgba(255, 255, 255, 0.96);
-}
-
-.brand-mark__logo {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.brand-mark__seal span {
-  font-size: 2rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
 }
 
 .brand-mark__copy {
@@ -862,6 +833,7 @@ button {
 
 .summary-box {
   display: grid;
+  justify-content: stretch;
   gap: 0.75rem;
   margin-top: 1rem;
   padding: 1rem;
@@ -1017,42 +989,6 @@ button {
   border: 1px solid rgba(201, 94, 72, 0.22);
   background: var(--danger-soft);
   color: #7a3427;
-}
-
-.splash-screen {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at center, rgba(31, 95, 191, 0.12), transparent 30%),
-    linear-gradient(180deg, #fbfdff 0%, #eaf1fa 100%);
-}
-
-.splash-screen__orb {
-  position: absolute;
-  width: 420px;
-  height: 420px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(31, 95, 191, 0.18), rgba(31, 95, 191, 0.02) 70%);
-  animation: splashPulse 2.1s ease-in-out infinite;
-}
-
-.splash-screen__center {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  gap: 1rem;
-  justify-items: center;
-  text-align: center;
-}
-
-.splash-screen__center p {
-  max-width: 32rem;
-  margin: 0;
-  color: var(--muted);
-  font-size: 1.05rem;
 }
 
 .keyboard-overlay {
@@ -1613,19 +1549,6 @@ button {
   flex-wrap: wrap;
 }
 
-@keyframes splashPulse {
-  0%,
-  100% {
-    transform: scale(0.92);
-    opacity: 0.6;
-  }
-
-  50% {
-    transform: scale(1.06);
-    opacity: 1;
-  }
-}
-
 @media (max-width: 1180px) {
   .app-navbar,
   .app-navbar__right,
@@ -2066,7 +1989,7 @@ button {
 
   .app-navbar,
   .main-shell > *:not(.workspace),
-  .workspace > *:not(.financas-layout) {
+  .module-header .toolbar-actions {
     display: none !important;
   }
 
@@ -3023,6 +2946,7 @@ button {
 }
 
 .pay-items-list {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -3201,7 +3125,8 @@ button {
     width: 80mm;
   }
 
-  body > *:not(#receipt-print-area) {
+  /* Com um recibo aberto, imprime-se só o recibo. */
+  body:has(> #receipt-print-area) > *:not(#receipt-print-area) {
     display: none !important;
   }
 }
@@ -3467,4 +3392,15 @@ button {
   padding: 0.08rem 0.4rem;
   margin-right: 0.4rem;
   vertical-align: middle;
+}
+
+.receipt-logo {
+  display: block;
+  width: 5.5rem;
+  margin: 0 auto 0.5rem;
+}
+
+.cash-control .chip,
+.panel-head .chip {
+  align-self: flex-start;
 }

@@ -4,9 +4,9 @@ import { CalculatorModal } from '../../components/modals/CalculatorModal'
 import { PaymentModal } from '../../components/modals/PaymentModal'
 import { ClientAutocomplete } from '../../components/shared/ClientAutocomplete'
 import { SplitMergeModal } from '../../components/modals/SplitMergeModal'
-import { formatCurrency, toNumber } from '../../lib/formatters'
+import { accountLabel, formatCurrency, toNumber } from '../../lib/formatters'
 import { useSessionManager } from '../../lib/useSessionManager'
-import type { Appointment, Customer, EmployeeRecord, PosCartItem, Product, Service, Transaction } from '../../types/models'
+import type { Appointment, Customer, EmployeeRecord, PosCartItem, Product, SaleRecord, Service, Transaction } from '../../types/models'
 
 interface BarbershopViewProps {
   accessToken: string
@@ -15,7 +15,7 @@ interface BarbershopViewProps {
   employees: EmployeeRecord[]
   products: Product[]
   services: Service[]
-  onTransactionComplete: (transaction: Transaction) => Promise<void>
+  onTransactionComplete: (transaction: Transaction) => Promise<SaleRecord>
   canApplyDiscount: boolean
 }
 
@@ -77,7 +77,8 @@ export function BarbershopView({
   const activeSessions = sm.sessions.filter((s) => s.items.length > 0).length
 
   const todayAppts = appointments.filter(
-    (a) => new Date(a.scheduled_for).toDateString() === new Date().toDateString(),
+    (a) => a.department === 'barbershop' && !['cancelled', 'no_show'].includes(a.status)
+      && new Date(a.scheduled_for).toDateString() === new Date().toDateString(),
   )
 
   function addService(service: Service) {
@@ -110,16 +111,14 @@ export function BarbershopView({
     sm.addItem(sm.activeId, item)
   }
 
-  async function handleConfirmPayment(method: string, discount: number, _received: number) {
+  async function handleConfirmPayment(method: string, discount: number, note: string) {
     const t: Transaction = {
       id: `txn-bs-${Date.now()}`,
       operational_session_id: sm.active.id,
       customer_name: sm.active.clientName,
       customer_id: sm.active.customerId,
       responsible_employee_id: sm.active.responsibleId,
-      label: sm.active.clientName
-        ? `${sm.active.label} — ${sm.active.clientName}`
-        : sm.active.label,
+      label: accountLabel(sm.active.label, sm.active.clientName),
       source: 'barbershop',
       items: sm.active.items,
       payment_method: method,
@@ -128,19 +127,21 @@ export function BarbershopView({
       total: Math.max(0, subtotal - discount),
       created_at: Date.now(),
       status: method === 'Crédito' ? 'pending' : 'completed',
+      note,
     }
-    await onTransactionComplete(t)
-    sm.closeSession(sm.activeId)
-    setShowPayment(false)
+    const sale = await onTransactionComplete(t)
+    sm.closeSession(sm.active.id)
+    return sale
   }
 
   const selectedServiceGroup = currentCategory.startsWith('service:')
     ? currentCategory.slice('service:'.length)
     : ''
-  const visibleServices = selectedServiceGroup
+  // A pesquisa percorre todas as categorias.
+  const visibleServices = search ? filteredServices : selectedServiceGroup
     ? (serviceGroups[selectedServiceGroup] ?? []).filter((service) => filteredServices.some((item) => item.id === service.id))
     : []
-  const visibleProducts = currentCategory === 'products' ? filteredProducts : []
+  const visibleProducts = search || currentCategory === 'products' ? filteredProducts : []
 
   return (
     <section className="dept-view">
@@ -257,7 +258,7 @@ export function BarbershopView({
             {currentCategory && (
               <div className="dept-catalog-section">
                 <h4 className="dept-catalog-section__title">
-                  {categories.find((category) => category.key === currentCategory)?.label}
+                  {search ? 'Resultados' : categories.find((category) => category.key === currentCategory)?.label}
                 </h4>
                 <div className="dept-product-list">
                   {visibleServices.map((service) => (
@@ -326,7 +327,7 @@ export function BarbershopView({
               <option value="">Barbeiro responsável</option>
               {employees.filter(e => e.is_active_employee && (e.department === 'barbershop' || e.department === 'management')).map(e => <option key={e.id} value={e.id}>{e.user.display_name || e.user.email}</option>)}
             </select>
-            <select className="touch-input" value={sm.active.status ?? 'open'} onChange={(e) => sm.setMeta(sm.activeId, { status: e.target.value as typeof sm.active.status })}><option value="waiting">Aguardando</option><option value="in_progress">Em atendimento</option><option value="paused">Pausado</option><option value="awaiting_payment">Aguardando pagamento</option></select>
+            <select className="touch-input" value={sm.active.status ?? 'open'} onChange={(e) => sm.setMeta(sm.activeId, { status: e.target.value as typeof sm.active.status })}><option value="open">Aberta</option><option value="waiting">Aguardando</option><option value="in_progress">Em atendimento</option><option value="paused">Pausado</option><option value="awaiting_payment">Aguardando pagamento</option></select>
             <input
               type="tel"
               className="touch-input"
@@ -413,10 +414,11 @@ export function BarbershopView({
 
       {showPayment && (
         <PaymentModal
-          label={sm.active.clientName ? `${sm.active.label} — ${sm.active.clientName}` : sm.active.label}
+          label={accountLabel(sm.active.label, sm.active.clientName)}
           source="barbershop"
           items={sm.active.items}
           initialDiscount={sm.active.discount}
+          canApplyDiscount={canApplyDiscount}
           onConfirm={handleConfirmPayment}
           onClose={() => setShowPayment(false)}
         />

@@ -150,3 +150,21 @@ class StockMovementFlowTests(APITestCase):
         self.client.force_authenticate(viewer)
         response = self.client.post("/api/suppliers/", {"name": "Não autorizado"}, format="json")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_count_does_not_duplicate_stock_never_assigned_to_a_location(self):
+        location = StockLocation.objects.create(name="Loja")
+        count = StockCount.objects.create(location=location, created_by=self.user)
+        StockCountLine.objects.create(count=count, product=self.product, expected_quantity=Decimal("10"), counted_quantity=Decimal("9"))
+        self.assertEqual(self.client.post(f"/api/stock-counts/{count.id}/approve/", {}, format="json").status_code, 200)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, Decimal("9"))
+        self.assertEqual(StockBalance.objects.get(product=self.product, location=location).quantity, Decimal("9"))
+
+    def test_sale_movement_cannot_be_annulled_outside_the_sale(self):
+        from pos.models import Sale
+        sale = Sale.objects.create(department="bar")
+        movement = StockMovement.objects.create(
+            product=self.product, movement_type="exit", reference_type="sale", reference_code=str(sale.id),
+            quantity=1, stock_before=10, stock_after=9,
+        )
+        self.assertEqual(self.client.delete(f"/api/stock-movements/{movement.id}/").status_code, 400)

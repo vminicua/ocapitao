@@ -1,4 +1,5 @@
 from rest_framework import generics, status, viewsets
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -12,7 +13,11 @@ from .serializers import SyncLogSerializer, SyncQueueSerializer
 from .services import MODEL_ENDPOINTS, SyncService
 from .utils import serialize_instance
 from .backup import BackupService
+from .state import suppress_sync_signals
+from uuid import UUID
 from django.apps import apps
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import DatabaseError
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
 
@@ -75,6 +80,7 @@ class SyncFeedView(APIView):
 
     def get(self, request):
         since = parse_datetime(request.query_params.get("since", ""))
+        page_size = 1000
         entries = []
         for model_label in MODEL_ENDPOINTS:
             app_label, model_name = model_label.split(".")
@@ -82,7 +88,7 @@ class SyncFeedView(APIView):
             queryset = model.objects.all()
             if since:
                 queryset = queryset.filter(updated_at__gt=since)
-            for instance in queryset.order_by("updated_at")[:500]:
+            for instance in queryset.order_by("updated_at", "pk")[: page_size + 1]:
                 entries.append({
                     "model_label": model_label,
                     "object_id": str(instance.pk),
@@ -90,7 +96,35 @@ class SyncFeedView(APIView):
                     "payload": serialize_instance(instance),
                 })
         entries.sort(key=lambda entry: entry["updated_at"])
-        return Response({"results": entries[:1000], "has_more": len(entries) > 1000, "server_time": timezone.now().isoformat()})
+        return Response({"results": entries[:page_size], "has_more": len(entries) > page_size, "server_time": timezone.now().isoformat()})
+
+
+class SyncPushView(APIView):
+    """Recebe um registo tal como existe na base local, sem repetir regras de negócio.
+
+    Os endpoints normais ignoram campos só de leitura e voltam a movimentar stock,
+    por isso não servem para replicar dados.
+    """
+
+    permission_classes = [IsAuthenticated, RoleBasedPermission]
+    allowed_permissions = {"post": ["sync.manage"]}
+
+    def post(self, request):
+        if not request.user.is_superuser:
+            raise PermissionDenied("A replicação exige uma conta de administrador.")
+        data = request.data or {}
+        model_label, object_id, payload = data.get("model_label"), data.get("object_id"), data.get("payload")
+        if model_label not in MODEL_ENDPOINTS or not isinstance(payload, dict):
+            return Response({"detail": "Registo de sincronização inválido."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            object_id = str(UUID(str(object_id)))
+            with suppress_sync_signals():
+                applied = SyncService().apply_entry(model_label, object_id, payload)
+        except (ValueError, TypeError, DjangoValidationError, DatabaseError) as exc:
+            return Response({"detail": f"{model_label}: {exc}"}, status=status.HTTP_409_CONFLICT)
+        if not applied:
+            return Response({"detail": f"{model_label}: registo relacionado em falta."}, status=status.HTTP_409_CONFLICT)
+        return Response({"ok": True})
 
 
 class BackupView(APIView):

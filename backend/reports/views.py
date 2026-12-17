@@ -1,6 +1,8 @@
 from django.db.models import Avg, Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from django.utils.dateparse import parse_date
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,6 +19,7 @@ from sync.models import SyncLog
 from sync.services import SyncService
 
 from barbershop.models import Appointment
+from barbershop.scheduling import ACTIVE_STATUSES
 
 from .models import DailySnapshot
 from .serializers import DailySnapshotSerializer
@@ -36,7 +39,7 @@ class DashboardSummaryView(APIView):
         )
         pending_services = Appointment.objects.filter(
             scheduled_for__date=today,
-            status__in=[Appointment.Status.SCHEDULED, Appointment.Status.IN_PROGRESS],
+            status__in=ACTIVE_STATUSES,
             deleted_at__isnull=True,
         ).count()
         cash_open = CashSession.objects.filter(status=CashSession.Status.OPEN, deleted_at__isnull=True).exists()
@@ -71,6 +74,12 @@ class AnalyticsView(APIView):
         today = timezone.localdate()
         date_from = request.query_params.get("date_from") or (today - timedelta(days=30)).isoformat()
         date_to = request.query_params.get("date_to") or today.isoformat()
+        try:
+            parsed = [parse_date(value) for value in (date_from, date_to)]
+        except ValueError:
+            parsed = [None]
+        if None in parsed:
+            raise ValidationError({"date": "Use datas válidas no formato AAAA-MM-DD."})
         sales = Sale.objects.filter(created_at__date__gte=date_from, created_at__date__lte=date_to, deleted_at__isnull=True)
         completed = sales.filter(status=Sale.Status.COMPLETED)
         money = DecimalField(max_digits=14, decimal_places=2)

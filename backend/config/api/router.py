@@ -2,7 +2,7 @@ from rest_framework.routers import DefaultRouter
 
 from accounts.views import EmployeeViewSet, PermissionViewSet, RoleViewSet, UserViewSet
 from bar.views import ProductCategoryViewSet, ProductViewSet
-from barbershop.views import AppointmentViewSet, ServiceCategoryViewSet, ServiceViewSet
+from barbershop.views import AppointmentViewSet, ScheduleBlockViewSet, ServiceCategoryViewSet, ServiceViewSet
 from carwash.views import VehicleViewSet
 from customers.views import CustomerViewSet, LoyaltyLedgerViewSet, LoyaltyProgramViewSet, PromotionRedemptionViewSet, PromotionViewSet
 from inventory.views import PurchaseOrderItemViewSet, PurchaseOrderViewSet, StockBalanceViewSet, StockCountLineViewSet, StockCountViewSet, StockLocationViewSet, StockLotViewSet, StockMovementViewSet, StockTransferViewSet, SupplierViewSet
@@ -24,6 +24,7 @@ router.register("loyalty-ledger", LoyaltyLedgerViewSet)
 router.register("service-categories", ServiceCategoryViewSet)
 router.register("services", ServiceViewSet)
 router.register("appointments", AppointmentViewSet)
+router.register("schedule-blocks", ScheduleBlockViewSet)
 router.register("product-categories", ProductCategoryViewSet)
 router.register("products", ProductViewSet)
 router.register("stock-movements", StockMovementViewSet)

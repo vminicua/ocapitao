@@ -1,11 +1,13 @@
 from dataclasses import dataclass
 from datetime import timedelta
+from urllib.parse import urlparse
 
 import pymysql
 import requests
 from django.apps import apps
 from django.conf import settings
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -27,6 +29,7 @@ MODEL_ENDPOINTS = {
     "barbershop.ServiceCategory": "service-categories",
     "barbershop.Service": "services",
     "barbershop.Appointment": "appointments",
+    "barbershop.ScheduleBlock": "schedule-blocks",
     "bar.ProductCategory": "product-categories",
     "bar.Product": "products",
     "inventory.StockMovement": "stock-movements",
@@ -51,31 +54,26 @@ MODEL_ENDPOINTS = {
     "settings_app.Settings": "settings",
 }
 
-API_RELATION_FIELDS = {
-    "accounts.Role": {"permissions": "permission_ids"},
-    "accounts.Employee": {"user": "user_id"},
-    "customers.Customer": {"preferred_barber": "preferred_barber_id"},
-    "customers.Promotion": {"eligible_services": "eligible_service_ids"},
-    "barbershop.ServiceCategory": {"parent": "parent_id"},
-    "barbershop.Service": {"category_ref": "category_ref_id"},
-    "barbershop.Appointment": {"customer": "customer_id", "employee": "employee_id", "service": "service_id"},
-    "bar.ProductCategory": {"parent": "parent_id"},
-    "bar.Product": {"category": "category_id"},
-    "inventory.StockMovement": {"product": "product_id", "created_by": "created_by_id"},
-    "carwash.Vehicle": {"customer": "customer_id"},
-    "pos.CashSession": {"opened_by": "opened_by_id", "closed_by": "closed_by_id"},
-    "pos.CashMovement": {"session": "session_id", "created_by": "created_by_id"},
-    "pos.OperationalSession": {"customer": "customer_id", "responsible": "responsible_id", "vehicle": "vehicle_id", "appointment": "appointment_id"},
-    "pos.Sale": {"session": "session_id", "customer": "customer_id", "vehicle": "vehicle_id", "appointment": "appointment_id", "seller": "seller_id"},
-    "pos.SaleItem": {"sale": "sale_id", "product": "product_id", "service": "service_id"},
-    "pos.Payment": {"sale": "sale_id"},
-    "pos.Commission": {"sale": "sale_id", "employee": "employee_id"},
+# Chaves que identificam o mesmo registo em bases criadas separadamente (por exemplo,
+# depois de instalar a aplicação noutro computador), onde os UUID são diferentes.
+NATURAL_KEYS = {
+    "accounts.Permission": ("code",),
+    "accounts.Role": ("code",),
+    "accounts.Employee": ("user",),
+    "barbershop.ServiceCategory": ("department", "name", "parent"),
+    "barbershop.Service": ("department", "name"),
+    "bar.ProductCategory": ("department", "name", "parent"),
+    "bar.Product": ("sku",),
+    "inventory.StockLocation": ("name",),
+    "settings_app.Settings": ("business_name",),
 }
+IGNORED_IN_COMPARISON = {"id", "sync_status", "updated_at", "created_at", "remote_id"}
 
 
 @dataclass
 class RemoteAPIClient:
     base_url: str = settings.REMOTE_API_BASE_URL
+    access_token: str = ""
 
     def is_configured(self) -> bool:
         return bool(self.base_url)
@@ -86,40 +84,46 @@ class RemoteAPIClient:
         try:
             response = requests.get(
                 f"{self.base_url}/ping/",
-                timeout=settings.SYNC_HEALTH_TIMEOUT,
+                # A API cloud chega por um túnel local: se não houver túnel, saber logo em vez de esperar.
+                timeout=(0.3 if urlparse(self.base_url).hostname in ("127.0.0.1", "localhost") else settings.SYNC_HEALTH_TIMEOUT, settings.SYNC_HEALTH_TIMEOUT),
             )
             return response.ok
         except requests.RequestException:
             return False
 
-    def get_headers(self) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
-        if settings.SYNC_API_EMAIL and settings.SYNC_API_PASSWORD:
-            response = requests.post(
-                f"{self.base_url}/auth/token/",
-                json={
-                    "email": settings.SYNC_API_EMAIL,
-                    "password": settings.SYNC_API_PASSWORD,
-                },
-                timeout=settings.SYNC_REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()
-            access_token = response.json()["access"]
-            headers["Authorization"] = f"Bearer {access_token}"
-        return headers
+    def authenticate(self) -> None:
+        response = requests.post(
+            f"{self.base_url}/auth/token/",
+            json={"email": settings.SYNC_API_EMAIL, "password": settings.SYNC_API_PASSWORD},
+            timeout=settings.SYNC_REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        self.access_token = response.json()["access"]
 
-    def request(self, method: str, path: str, payload: dict | None = None):
+    def request(self, method: str, path: str, payload: dict | None = None, params: dict | None = None):
+        # O login remoto aceita 5 pedidos por minuto, por isso o token é reutilizado.
+        can_login = bool(settings.SYNC_API_EMAIL and settings.SYNC_API_PASSWORD)
+        if can_login and not self.access_token:
+            self.authenticate()
+        response = self._send(method, path, payload, params)
+        if response.status_code == 401 and can_login:
+            self.authenticate()
+            response = self._send(method, path, payload, params)
+        return response
+
+    def _send(self, method, path, payload, params):
+        headers = {"Authorization": f"Bearer {self.access_token}"} if self.access_token else {}
         return requests.request(
             method=method,
             url=f"{self.base_url}/{path.lstrip('/')}",
             json=payload,
-            headers=self.get_headers(),
+            params=params,
+            headers=headers,
             timeout=settings.SYNC_REQUEST_TIMEOUT,
         )
 
     def get_feed(self, since=None):
-        suffix = f"?since={since.isoformat()}" if since else ""
-        response = self.request("GET", f"sync/feed/{suffix}")
+        response = self.request("GET", "sync/feed/", params={"since": since.isoformat()} if since else None)
         response.raise_for_status()
         return response.json()
 
@@ -224,8 +228,7 @@ class SyncService:
         details: list[dict] = []
 
         for item in queue_items:
-            endpoint = MODEL_ENDPOINTS.get(item.model_label)
-            if not endpoint:
+            if item.model_label not in MODEL_ENDPOINTS:
                 failed_count += 1
                 item.status = SyncStatus.CONFLICT
                 item.last_error = "Modelo sem endpoint configurado."
@@ -235,15 +238,13 @@ class SyncService:
                 continue
 
             try:
-                response = self._dispatch_item(item, endpoint)
-                response.raise_for_status()
-                item.status = SyncStatus.SYNCED
-                item.last_error = ""
-                item.attempts += 1
-                item.last_attempt_at = timezone.now()
-                item.save(update_fields=["status", "last_error", "attempts", "last_attempt_at", "updated_at"])
-                remote_id = response.json().get("id") if response.content else None
-                self._mark_model_as_synced(item, remote_id)
+                target_id = self._dispatch_item(item)
+                # Se o registo mudou durante o envio, a versão nova continua pendente.
+                SyncQueue.objects.filter(pk=item.pk, updated_at=item.updated_at).update(
+                    status=SyncStatus.SYNCED, last_error="", attempts=item.attempts + 1,
+                    last_attempt_at=timezone.now(), updated_at=timezone.now(),
+                )
+                self._mark_model_as_synced(item, target_id)
                 synced_count += 1
                 details.append({"object_id": str(item.object_id), "status": "synced"})
             except requests.RequestException as exc:
@@ -270,31 +271,46 @@ class SyncService:
             "failed_count": failed_count,
         }
 
-    def _dispatch_item(self, item: SyncQueue, endpoint: str):
-        app_label, model_name = item.model_label.split(".")
-        model = apps.get_model(app_label, model_name)
-        instance = model.objects.filter(pk=item.object_id).first()
-        remote_id = getattr(instance, "remote_id", None) if instance else None
-        target_id = remote_id or item.object_id
+    def _dispatch_item(self, item: SyncQueue) -> str:
+        target_id, payload = self._to_remote(item)
+        response = self.client.request("POST", "sync/push/", {
+            "model_label": item.model_label, "object_id": target_id, "payload": payload,
+        })
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", "")
+            except (ValueError, AttributeError):
+                detail = ""
+            raise requests.HTTPError(str(detail or f"A API cloud respondeu {response.status_code}."), response=response)
+        return target_id
+
+    def _to_remote(self, item: SyncQueue) -> tuple[str, dict]:
+        """Traduz os ids locais da fila para os ids que os mesmos registos têm na cloud."""
+        model = apps.get_model(item.model_label)
+
+        def remote_ids(related_model, ids):
+            rows = related_model.objects.filter(pk__in=ids).values_list("pk", "remote_id")
+            return {str(pk): str(remote_id or pk) for pk, remote_id in rows}
+
         payload = dict(item.payload)
-        for source, target in API_RELATION_FIELDS.get(item.model_label, {}).items():
-            if source in payload:
-                payload[target] = payload.pop(source)
-        if item.action == SyncQueue.Action.CREATE:
-            response = self.client.request("POST", f"{endpoint}/", payload)
-            if response.status_code >= 400:
-                return self.client.request("PATCH", f"{endpoint}/{target_id}/", payload)
-            return response
-        if item.action == SyncQueue.Action.UPDATE:
-            return self.client.request("PATCH", f"{endpoint}/{target_id}/", payload)
-        return self.client.request(
-            "PATCH",
-            f"{endpoint}/{target_id}/",
-            {
-                "deleted_at": item.payload.get("deleted_at"),
-                "sync_status": SyncStatus.SYNCED,
-            },
-        )
+        for field in model._meta.get_fields():
+            value = payload.get(field.name)
+            if not value or not field.is_relation or field.auto_created or not hasattr(field.related_model, "remote_id"):
+                continue
+            if field.many_to_many:
+                mapping = remote_ids(field.related_model, value)
+                payload[field.name] = [mapping.get(str(pk), str(pk)) for pk in value]
+            else:
+                payload[field.name] = remote_ids(field.related_model, [value]).get(str(value), str(value))
+        target_id = remote_ids(model, [item.object_id]).get(str(item.object_id), str(item.object_id))
+        return target_id, payload
+
+    @staticmethod
+    def _comparable(payload: dict) -> dict:
+        return {
+            key: sorted(value) if isinstance(value, list) and all(isinstance(entry, str) for entry in value) else value
+            for key, value in payload.items() if key not in IGNORED_IN_COMPARISON
+        }
 
     @transaction.atomic
     def _mark_model_as_synced(self, item: SyncQueue, remote_id=None):
@@ -307,85 +323,174 @@ class SyncService:
         )
 
     def pull_remote(self) -> dict:
-        cursor, _ = SyncCursor.objects.get_or_create(model_label="__feed__")
-        try:
-            feed = self.client.get_feed(cursor.last_pulled_at)
-        except requests.RequestException as exc:
-            return {"downloaded": 0, "conflicts": 0, "error": str(exc)}
+        from django.utils.dateparse import parse_datetime
 
-        entries = feed.get("results", [])
+        cursor, _ = SyncCursor.objects.get_or_create(model_label="__feed__")
+        counts = {"applied": 0, "conflict": 0, "deferred": 0}
+        errors: list[str] = []
+        deferred: list[dict] = []
         order = {label: index for index, label in enumerate(MODEL_ENDPOINTS)}
-        entries.sort(key=lambda entry: (order.get(entry.get("model_label"), 999), entry.get("updated_at", "")))
-        downloaded = 0
-        conflicts = 0
-        skipped = 0
-        with transaction.atomic(), suppress_sync_signals():
+        since = cursor.last_pulled_at
+        while True:
+            try:
+                feed = self.client.get_feed(since)
+            except requests.RequestException as exc:
+                return {"downloaded": counts["applied"], "conflicts": counts["conflict"], "error": str(exc)}
+            entries = [entry for entry in feed.get("results", []) if entry.get("model_label") in MODEL_ENDPOINTS]
+            entries.sort(key=lambda entry: (order[entry["model_label"]], entry.get("updated_at", "")))
             for entry in entries:
-                model_label = entry.get("model_label")
-                if model_label not in MODEL_ENDPOINTS:
-                    continue
-                object_id = entry.get("object_id")
-                pending = SyncQueue.objects.filter(
-                    model_label=model_label, object_id=object_id,
-                    status__in=[SyncQueue.Status.PENDING, SyncQueue.Status.CONFLICT],
+                outcome, _ = self._receive_entry(entry)
+                if outcome == "deferred":
+                    deferred.append(entry)
+                else:
+                    counts[outcome] += 1
+            next_since = parse_datetime(feed.get("server_time") or "")
+            if feed.get("has_more") and entries:
+                last = max(parse_datetime(entry["updated_at"]) for entry in entries)
+                next_since = last - timedelta(microseconds=1)
+            stalled = next_since is None or (since is not None and next_since <= since)
+            since = next_since or since
+            if not feed.get("has_more") or stalled:
+                break
+
+        # Uma relação pode chegar numa página posterior; repetir enquanto houver progresso.
+        while deferred:
+            remaining = []
+            errors = []
+            for entry in deferred:
+                outcome, error = self._receive_entry(entry)
+                if outcome == "deferred":
+                    remaining.append(entry)
+                    errors.append(error)
+                else:
+                    counts[outcome] += 1
+            if len(remaining) == len(deferred):
+                break
+            deferred = remaining
+        counts["deferred"] = len(deferred)
+        if since and not deferred:
+            cursor.last_pulled_at = since
+            cursor.save(update_fields=["last_pulled_at", "updated_at"])
+        return {
+            "downloaded": counts["applied"], "conflicts": counts["conflict"],
+            "deferred": counts["deferred"], "errors": errors[:20],
+        }
+
+    def _receive_entry(self, entry: dict) -> tuple[str, str]:
+        model_label, object_id = entry["model_label"], entry.get("object_id")
+        payload = entry.get("payload") or {}
+        try:
+            with transaction.atomic(), suppress_sync_signals():
+                instance, newly_linked = self._find_instance(model_label, object_id, payload)
+                pending = instance and SyncQueue.objects.filter(
+                    model_label=model_label, object_id=instance.pk,
+                    status__in=[SyncQueue.Status.PENDING, SyncQueue.Status.CONFLICT, SyncQueue.Status.FAILED],
                 ).first()
-                if pending:
-                    ignored = {"sync_status", "updated_at", "created_at", "remote_id"}
-                    local_payload = {key: value for key, value in pending.payload.items() if key not in ignored}
-                    remote_payload = {key: value for key, value in (entry.get("payload") or {}).items() if key not in ignored}
-                    if local_payload == remote_payload:
+                if pending and not newly_linked:
+                    remote = self._comparable(payload)
+                    if self._comparable(self._to_remote(pending)[1]) == remote:
                         pending.status = SyncQueue.Status.SYNCED
                         pending.last_error = ""
                         pending.save(update_fields=["status", "last_error", "updated_at"])
                         self._mark_model_as_synced(pending, object_id)
-                        downloaded += 1
-                        continue
+                        return "applied", ""
+                    last_sent = SyncQueue.objects.filter(
+                        model_label=model_label, object_id=instance.pk, status=SyncQueue.Status.SYNCED,
+                    ).order_by("-updated_at").first()
+                    if last_sent and self._comparable(self._to_remote(last_sent)[1]) == remote:
+                        # É o eco do nosso último envio: a cloud não mudou entretanto.
+                        return "applied", ""
                     if pending.status != SyncQueue.Status.CONFLICT:
-                        pending.status = SyncStatus.CONFLICT
+                        pending.status = SyncQueue.Status.CONFLICT
                         pending.last_error = "O registo foi alterado localmente e na cloud desde a última sincronização."
                         pending.save(update_fields=["status", "last_error", "updated_at"])
-                    conflicts += 1
-                    continue
-                if self._apply_remote_entry(model_label, object_id, entry.get("payload") or {}):
-                    downloaded += 1
-                else:
-                    skipped += 1
-            server_time = feed.get("server_time")
-            if feed.get("has_more") and entries:
-                from django.utils.dateparse import parse_datetime
-                last_entry_time = parse_datetime(entries[-1].get("updated_at", ""))
-                if last_entry_time:
-                    server_time = (last_entry_time - timedelta(microseconds=1)).isoformat()
-            if server_time and skipped == 0:
-                from django.utils.dateparse import parse_datetime
-                cursor.last_pulled_at = parse_datetime(server_time)
-                cursor.save(update_fields=["last_pulled_at", "updated_at"])
-        return {"downloaded": downloaded, "conflicts": conflicts, "deferred": skipped}
+                    return "conflict", ""
+                if not self.apply_entry(model_label, object_id, payload):
+                    return "deferred", f"{model_label} {object_id}: registo relacionado em falta."
+                if pending:
+                    # Primeira ligação entre duas instalações: prevalece a cloud, para que os
+                    # dados iniciais de um computador novo não substituam os do negócio.
+                    pending.delete()
+                return "applied", ""
+        except (DatabaseError, ValidationError, ValueError, TypeError) as exc:
+            return "deferred", f"{model_label} {object_id}: {exc}"
 
-    def _apply_remote_entry(self, model_label: str, object_id: str, payload: dict) -> bool:
-        app_label, model_name = model_label.split(".")
-        model = apps.get_model(app_label, model_name)
+    @staticmethod
+    def _resolve_relation(field, value, payload):
+        related_model = field.related_model
+        if related_model._meta.label == "accounts.User":
+            email = payload.get(f"{field.name}__email")
+            if email:
+                return related_model.objects.filter(email__iexact=email).first()
+            return related_model.objects.filter(pk=value).first()
+        return related_model.objects.filter(Q(pk=value) | Q(remote_id=value)).first()
+
+    def _find_instance(self, model_label: str, object_id: str, payload: dict):
+        """Devolve (registo, ligado_agora); ligado_agora indica que só coincidiu pela chave natural."""
+        model = apps.get_model(model_label)
         instance = model.objects.filter(Q(pk=object_id) | Q(remote_id=object_id)).first()
+        if instance or model_label not in NATURAL_KEYS:
+            return instance, False
+        lookup = {}
+        for name in NATURAL_KEYS[model_label]:
+            if name not in payload:
+                return None, False
+            field, value = model._meta.get_field(name), payload[name]
+            if field.is_relation and value:
+                value = self._resolve_relation(field, value, payload)
+                if value is None:
+                    return None, False
+            lookup[f"{name}__isnull" if value is None else name] = True if value is None else value
+        # Só registos nunca sincronizados; os restantes já têm correspondência na cloud.
+        instance = model.objects.filter(**lookup, remote_id__isnull=True).first()
+        return instance, instance is not None
+
+    def _ensure_employee_user(self, payload: dict) -> None:
+        from accounts.models import Role, User
+
+        email, profile = payload.get("user__email"), payload.get("user__profile")
+        if not email or not profile or User.objects.filter(email__iexact=email).exists():
+            return
+        username = profile.get("username") or email
+        if User.objects.filter(username=username).exists():
+            username = email
+        # password=None cria a conta sem PIN utilizável; o administrador define-o localmente.
+        User.objects.create_user(
+            email=email, password=None, username=username, first_name=profile.get("first_name", ""),
+            last_name=profile.get("last_name", ""), phone=profile.get("phone", ""),
+            is_active=bool(profile.get("is_active", True)), force_password_change=True,
+            role=Role.objects.filter(code=profile.get("role_code")).first(),
+        )
+
+    @transaction.atomic
+    def apply_entry(self, model_label: str, object_id: str, payload: dict) -> bool:
+        """Grava um registo replicado. Devolve False se faltar um registo relacionado."""
+        model = apps.get_model(model_label)
+        if model_label == "accounts.Employee":
+            self._ensure_employee_user(payload)
+        instance, _ = self._find_instance(model_label, object_id, payload)
         values = {}
         m2m_values = {}
         for field in model._meta.get_fields():
-            if not getattr(field, "concrete", False) and not field.many_to_many:
+            if field.auto_created or field.name not in payload or field.name in {"created_at", "updated_at"}:
                 continue
-            if getattr(field, "primary_key", False) or field.name in {"created_at", "updated_at"}:
-                continue
-            if field.many_to_many and field.name in payload:
-                m2m_values[field.name] = payload[field.name]
-                continue
-            if not getattr(field, "concrete", False) or field.name not in payload:
+            if getattr(field, "primary_key", False):
                 continue
             value = payload[field.name]
-            if getattr(field, "is_relation", False) and value:
-                related = field.remote_field.model.objects.filter(Q(pk=value) | Q(remote_id=value)).first()
-                if not related:
+            if field.many_to_many:
+                related = field.related_model.objects.filter(Q(pk__in=value) | Q(remote_id__in=value))
+                if related.count() < len(set(value)):
                     return False
-                values[field.attname] = related.pk
+                m2m_values[field.name] = list(related)
+            elif field.is_relation and value:
+                related = self._resolve_relation(field, value, payload)
+                if related is None and not (field.null and field.related_model._meta.label == "accounts.User"):
+                    return False
+                values[field.attname] = related.pk if related else None
+            elif field.is_relation:
+                values[field.attname] = None
             else:
-                values[field.name] = value
+                values[field.name] = field.to_python(value)
         values["remote_id"] = object_id
         values["sync_status"] = SyncStatus.SYNCED
         if instance:
@@ -393,9 +498,9 @@ class SyncService:
                 setattr(instance, key, value)
             instance.save()
         else:
-            instance = model.objects.create(**values)
-        for field_name, remote_ids in m2m_values.items():
-            field = model._meta.get_field(field_name)
-            related = field.remote_field.model.objects.filter(Q(pk__in=remote_ids) | Q(remote_id__in=remote_ids))
+            instance = model.objects.create(pk=object_id, **values)
+        if payload.get("created_at"):
+            model.objects.filter(pk=instance.pk).update(created_at=payload["created_at"])
+        for field_name, related in m2m_values.items():
             getattr(instance, field_name).set(related)
         return True

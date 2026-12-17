@@ -73,7 +73,9 @@ def accrue_points(sale):
 
 
 def reverse_loyalty_and_promotions(sale):
-    sale.promotion_redemptions.filter(reversed_at__isnull=True).update(reversed_at=timezone.now(), updated_at=timezone.now())
+    for redemption in sale.promotion_redemptions.filter(reversed_at__isnull=True):
+        redemption.reversed_at = timezone.now()
+        redemption.save(update_fields=["reversed_at", "updated_at"])
     if not sale.customer_id:
         return
     earned = sale.loyalty_entries.filter(entry_type=LoyaltyLedger.EntryType.EARN).aggregate(total=Sum("points"))["total"] or 0

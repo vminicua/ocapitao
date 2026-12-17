@@ -5,7 +5,7 @@ from config.common.models import SyncStatus
 
 from accounts.models import Employee, Permission, Role
 from bar.models import Product, ProductCategory
-from barbershop.models import Appointment, Service, ServiceCategory
+from barbershop.models import Appointment, ScheduleBlock, Service, ServiceCategory
 from carwash.models import Vehicle
 from customers.models import Customer, LoyaltyLedger, LoyaltyProgram, Promotion, PromotionRedemption
 from inventory.models import PurchaseOrder, PurchaseOrderItem, StockBalance, StockCount, StockCountLine, StockLocation, StockLot, StockMovement, StockTransfer, Supplier
@@ -30,6 +30,7 @@ SYNC_MODELS = (
     ServiceCategory,
     Service,
     Appointment,
+    ScheduleBlock,
     ProductCategory,
     Product,
     StockMovement,
@@ -100,6 +101,12 @@ for model in SYNC_MODELS:
 
 @receiver(m2m_changed, sender=Role.permissions.through)
 def role_permissions_changed(sender, instance, action, **kwargs):
+    if action in {"post_add", "post_remove", "post_clear"}:
+        _queue_instance(instance, created=False)
+
+
+@receiver(m2m_changed, sender=Appointment.extra_services.through)
+def appointment_services_changed(sender, instance, action, **kwargs):
     if action in {"post_add", "post_remove", "post_clear"}:
         _queue_instance(instance, created=False)
 

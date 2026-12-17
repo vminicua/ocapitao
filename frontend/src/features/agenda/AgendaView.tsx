@@ -1,82 +1,232 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-import type { Appointment, Customer, EmployeeRecord, Service } from '../../types/models'
+import { getAvailability } from '../../lib/api'
+import { errorMessage, formatCurrency, toDateInput, toNumber } from '../../lib/formatters'
+import type { AppSettings, Appointment, Availability, Customer, EmployeeRecord, Service } from '../../types/models'
+import {
+  DEPARTMENT_LABEL, STATUS_LABEL, dayLabel, isDropped, isOpen, mondayOf, shiftDay, teamOf, timeLabel, type Department,
+} from './agenda'
+import { AppointmentDetails } from './AppointmentDetails'
+import { AppointmentForm, type Draft } from './AppointmentForm'
+import { BlocksModal } from './BlocksModal'
+import { DayBoard } from './DayBoard'
+import './agenda.css'
 
 interface Props {
+  accessToken: string
+  settings: AppSettings
   appointments: Appointment[]
   customers: Customer[]
   employees: EmployeeRecord[]
   services: Service[]
-  onSave: (payload: Record<string, unknown>, id?: string) => Promise<unknown>
-  onStart: (id: string) => Promise<unknown>
   canManage: boolean
+  canManageCustomers: boolean
+  onSave: (payload: Record<string, unknown>, id?: string) => Promise<Appointment>
+  onStart: (id: string) => Promise<unknown>
+  onCancelSeries: (id: string, reason: string) => Promise<unknown>
+  onCreateCustomer: (payload: Record<string, unknown>) => Promise<Customer>
 }
 
-const empty = { id: '', department: 'barbershop', customer_id: '', employee_id: '', service_id: '', scheduled_for: '', notes: '', walk_in: false, status: 'scheduled' }
+type View = 'day' | 'week' | 'list'
+const VIEWS: Array<[View, string]> = [['day', 'Dia'], ['week', 'Semana'], ['list', 'Procurar']]
+const LIST_LIMIT = 100
 
-export function AgendaView({ appointments, customers, employees, services, onSave, onStart, canManage }: Props) {
-  const [form, setForm] = useState<typeof empty | null>(null)
-  const [department, setDepartment] = useState('all')
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10))
-  const [busy, setBusy] = useState(false)
+export function AgendaView(props: Props) {
+  const { accessToken, settings, appointments, customers, employees, services, canManage, canManageCustomers, onSave, onStart, onCancelSeries, onCreateCustomer } = props
+  const departments = (['barbershop', 'carwash'] as Department[]).filter((value) =>
+    value === 'barbershop' ? settings.enable_barbershop_module : settings.enable_carwash_module)
+  const [chosenDepartment, setDepartment] = useState<Department>('barbershop')
+  const department = departments.includes(chosenDepartment) ? chosenDepartment : departments[0] ?? 'barbershop'
+  const [view, setView] = useState<View>('day')
+  const [day, setDay] = useState(() => toDateInput())
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('all')
+  const [selectedId, setSelectedId] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [showBlocks, setShowBlocks] = useState(false)
+  const [availability, setAvailability] = useState<Availability | null>(null)
+  const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
-  const filtered = useMemo(() => appointments.filter((item) =>
-    (department === 'all' || item.department === department) && item.scheduled_for.slice(0, 10) === selectedDate,
-  ), [appointments, department, selectedDate])
-  const availableServices = services.filter((item) => item.active && item.department === form?.department)
-  const availableEmployees = employees.filter((item) => item.is_active_employee && (item.department === form?.department || item.department === 'management'))
 
-  function edit(item: Appointment) {
-    setForm({ id: item.id, department: item.department, customer_id: item.customer_id ?? '', employee_id: item.employee_id ?? '', service_id: item.service_id ?? '', scheduled_for: item.scheduled_for.slice(0, 16), notes: item.notes ?? '', walk_in: item.walk_in, status: item.status })
+  useEffect(() => {
+    let cancelled = false
+    getAvailability(accessToken, { date: day, department })
+      .then((result) => { if (!cancelled) { setAvailability(result); setError('') } })
+      .catch((reason: unknown) => { if (!cancelled) setError(errorMessage(reason)) })
+    return () => { cancelled = true }
+  }, [accessToken, day, department, revision])
+
+  const byDay = useMemo(() => {
+    const result = new Map<string, Appointment[]>()
+    for (const item of appointments) {
+      if (item.department !== department) continue
+      const key = toDateInput(new Date(item.scheduled_for))
+      result.set(key, [...(result.get(key) ?? []), item])
+    }
+    for (const items of result.values()) items.sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for))
+    return result
+  }, [appointments, department])
+
+  const today = byDay.get(day) ?? []
+  const visible = today.filter((item) => !isDropped(item))
+  const dropped = today.filter(isDropped)
+  const team = teamOf(employees, department)
+  const columns = employees.filter((employee) => team.includes(employee) || visible.some((item) => item.employee_id === employee.id))
+  const selected = appointments.find((item) => item.id === selectedId)
+  const week = Array.from({ length: 7 }, (_, index) => shiftDay(mondayOf(day), index))
+
+  const found = useMemo(() => {
+    if (view !== 'list') return []
+    const text = query.trim().toLowerCase()
+    const digits = text.replace(/\D/g, '')
+    return [...byDay.values()].flat().filter((item) =>
+      (status === 'all' || item.status === status)
+      && (!text || `${item.customer_name} ${item.service_name} ${item.employee_name}`.toLowerCase().includes(text)
+        || (digits.length >= 3 && (item.customer_phone ?? '').includes(digits))),
+    ).sort((a, b) => b.scheduled_for.localeCompare(a.scheduled_for))
+  }, [byDay, query, status, view])
+
+  function row(item: Appointment, withDay = false) {
+    return (
+      <button type="button" className="record-row" key={item.id} onClick={() => setSelectedId(item.id)}>
+        <div className="record-main">
+          <strong>{item.customer_name}</strong>
+          <small>{withDay && `${dayLabel(toDateInput(new Date(item.scheduled_for)), { day: '2-digit', month: '2-digit', year: 'numeric' })}, `}{timeLabel(item.scheduled_for)} · {item.service_name} · {item.employee_name}</small>
+        </div>
+        <span className={`agenda-status is-${item.status}`}>{STATUS_LABEL[item.status]}</span>
+      </button>
+    )
   }
 
-  async function save() {
-    if (!form || !form.customer_id || !form.employee_id || !form.service_id || !form.scheduled_for) return setError('Preencha cliente, responsável, serviço e data.')
-    const service = services.find((item) => item.id === form.service_id)
-    setBusy(true); setError('')
-    try {
-      await onSave({ ...form, id: undefined, price: service?.price ?? 0, payment_status: 'pending' }, form.id || undefined)
-      setForm(null)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível guardar a marcação.') }
-    finally { setBusy(false) }
-  }
+  const jump = view === 'week' ? 7 : 1
+  const title = view === 'week'
+    ? `${dayLabel(week[0], { day: 'numeric', month: 'short' })} a ${dayLabel(week[6], { day: 'numeric', month: 'short', year: 'numeric' })}`
+    : dayLabel(day)
 
-  async function start(id: string) {
-    setBusy(true); setError('')
-    try { await onStart(id) } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível iniciar o atendimento.') }
-    finally { setBusy(false) }
-  }
-
-  return <section className="module-layout">
-    <div className="module-header"><div><p className="eyebrow">Agenda</p><h3 className="section-title">Marcações e atendimentos</h3></div>{canManage && <button className="primary-button" onClick={() => setForm({ ...empty })}>+ Nova marcação</button>}</div>
-    <div className="chip-group">
-      {['all', 'barbershop', 'carwash'].map((value) => <button key={value} className={`chip-button${department === value ? ' is-selected' : ''}`} onClick={() => setDepartment(value)}>{value === 'all' ? 'Todas' : value === 'barbershop' ? 'Barbershop' : 'Carwash'}</button>)}
-      <input className="touch-input" type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} />
-    </div>
-    {error && <p className="danger-text" role="alert">{error}</p>}
-    <article className="panel"><div className="record-list">
-      {filtered.map((item) => <div className="record-row" key={item.id}>
-        <div className="record-main"><strong>{item.customer_name}</strong><small>{new Date(item.scheduled_for).toLocaleString('pt-MZ')} · {item.service_name} · {item.employee_name || 'Sem responsável'}</small></div>
-        <span className="chip">{item.status}</span>
-        {canManage && <button className="ghost-button" onClick={() => edit(item)}>Editar</button>}
-        {canManage && item.status === 'scheduled' && <button className="primary-button" disabled={busy} onClick={() => void start(item.id)}>Iniciar</button>}
-      </div>)}
-      {filtered.length === 0 && <p className="empty-state">Nenhuma marcação encontrada.</p>}
-    </div></article>
-    {form && <div className="modal-overlay" onClick={(event) => event.target === event.currentTarget && setForm(null)}><div className="modal-panel">
-      <div className="modal-header"><h4>{form.id ? 'Editar marcação' : 'Nova marcação'}</h4><button className="modal-close" onClick={() => setForm(null)}>✕</button></div>
-      <div className="form-grid">
-        <label className="touch-field"><span className="touch-label">Área</span><select className="touch-input" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value, service_id: '', employee_id: '' })}><option value="barbershop">Barbershop</option><option value="carwash">Carwash</option></select></label>
-        <label className="touch-field"><span className="touch-label">Cliente</span><select className="touch-input" value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })}><option value="">Selecione</option>{customers.filter(c => c.active !== false).map(c => <option key={c.id} value={c.id}>{c.full_name} · {c.phone}</option>)}</select></label>
-        <label className="touch-field"><span className="touch-label">Responsável</span><select className="touch-input" value={form.employee_id} onChange={(e) => setForm({ ...form, employee_id: e.target.value })}><option value="">Selecione</option>{availableEmployees.map(x => <option key={x.id} value={x.id}>{x.user.display_name || `${x.user.first_name} ${x.user.last_name}`}</option>)}</select></label>
-        <label className="touch-field"><span className="touch-label">Serviço</span><select className="touch-input" value={form.service_id} onChange={(e) => setForm({ ...form, service_id: e.target.value })}><option value="">Selecione</option>{availableServices.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-        <label className="touch-field"><span className="touch-label">Data e hora</span><input className="touch-input" type="datetime-local" value={form.scheduled_for} onChange={(e) => setForm({ ...form, scheduled_for: e.target.value })}/></label>
-        <label className="touch-field"><span className="touch-label">Estado</span><select className="touch-input" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="scheduled">Agendada</option><option value="in_progress">Em atendimento</option><option value="completed">Concluída</option><option value="cancelled">Cancelada</option><option value="no_show">Falta</option></select></label>
-        <label className="toggle-card"><input type="checkbox" checked={form.walk_in} onChange={(e) => setForm({ ...form, walk_in: e.target.checked })}/><span>Atendimento sem marcação (walk-in)</span></label>
-        <label className="touch-field"><span className="touch-label">Notas</span><textarea className="touch-input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}/></label>
+  return (
+    <section className="module-layout">
+      <div className="module-header">
+        <div><p className="eyebrow">Agenda</p><h3 className="section-title">{view === 'list' ? 'Procurar marcações' : title}</h3></div>
+        {canManage && (
+          <div className="toolbar-actions agenda-actions">
+            <button type="button" className="ghost-button" onClick={() => setShowBlocks(true)}>Folgas e pausas</button>
+            {settings.allow_walk_in && <button type="button" className="ghost-button" onClick={() => setDraft({ department, day: toDateInput(), walkIn: true })}>Chegou agora</button>}
+            <button type="button" className="primary-button" onClick={() => setDraft({ department, day: day < toDateInput() ? toDateInput() : day })}>+ Nova marcação</button>
+          </div>
+        )}
       </div>
-      {error && <p className="danger-text">{error}</p>}
-      <button className="primary-button" disabled={busy} onClick={() => void save()}>{busy ? 'A guardar...' : 'Guardar marcação'}</button>
-    </div></div>}
-  </section>
+
+      <div className="agenda-toolbar">
+        <div className="chip-group">
+          {VIEWS.map(([value, label]) => (
+            <button key={value} type="button" className={`chip-button${view === value ? ' is-selected' : ''}`} onClick={() => setView(value)}>{label}</button>
+          ))}
+        </div>
+        {view !== 'list' ? (
+          <div className="chip-group">
+            <button type="button" className="chip-button" aria-label="Anterior" onClick={() => setDay(shiftDay(day, -jump))}>‹</button>
+            <button type="button" className={`chip-button${day === toDateInput() ? ' is-selected' : ''}`} onClick={() => setDay(toDateInput())}>Hoje</button>
+            <button type="button" className="chip-button" aria-label="Seguinte" onClick={() => setDay(shiftDay(day, jump))}>›</button>
+            <input className="touch-input agenda-date" type="date" aria-label="Escolher dia" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          </div>
+        ) : (
+          <div className="chip-group agenda-search">
+            <input className="touch-input" type="search" value={query} placeholder="Cliente, telefone, serviço ou barbeiro" onChange={(e) => setQuery(e.target.value)} />
+            <select className="touch-input" aria-label="Estado" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="all">Todos os estados</option>
+              {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </div>
+        )}
+        {departments.length > 1 && (
+          <div className="chip-group">
+            {departments.map((value) => <button key={value} type="button" className={`chip-button${department === value ? ' is-selected' : ''}`} onClick={() => setDepartment(value)}>{DEPARTMENT_LABEL[value]}</button>)}
+          </div>
+        )}
+      </div>
+
+      {error && <p className="danger-text" role="alert">{error}</p>}
+
+      {view === 'day' && (
+        <>
+          <div className="agenda-summary">
+            <span><strong>{visible.length}</strong> {visible.length === 1 ? 'marcação' : 'marcações'}</span>
+            <span><strong>{visible.filter((item) => item.status === 'scheduled').length}</strong> por confirmar</span>
+            <span><strong>{formatCurrency(visible.reduce((sum, item) => sum + toNumber(item.price), 0))}</strong> previstos</span>
+            {availability?.date === day && availability.closed && <span className="agenda-closed">Casa fechada neste dia</span>}
+          </div>
+          {columns.length > 0 ? (
+            <DayBoard
+              day={day} employees={columns} appointments={visible} availability={availability?.date === day ? availability : null}
+              step={Math.max(5, settings.appointment_slot_minutes)} canManage={canManage}
+              onSelect={(item) => setSelectedId(item.id)}
+              onPick={(employeeId, time) => setDraft({ department, day, employeeId, time })}
+            />
+          ) : <p className="empty-state">Ainda não há colaboradores ativos neste departamento. Adicione-os em Configurações, Utilizadores.</p>}
+          {dropped.length > 0 && (
+            <article className="panel">
+              <div className="panel-head"><h4>Canceladas e faltas</h4><span className="chip">{dropped.length}</span></div>
+              <div className="record-list">{dropped.map((item) => row(item))}</div>
+            </article>
+          )}
+        </>
+      )}
+
+      {view === 'week' && (
+        <div className="agenda-week">
+          {week.map((date) => {
+            const items = (byDay.get(date) ?? []).filter((item) => !isDropped(item))
+            return (
+              <article key={date} className={`agenda-week__day${date === toDateInput() ? ' is-today' : ''}`}>
+                <button type="button" className="agenda-week__head" onClick={() => { setDay(date); setView('day') }}>
+                  <strong>{dayLabel(date, { weekday: 'short', day: 'numeric' })}</strong>
+                  <small>{items.length || 'Livre'}</small>
+                </button>
+                {items.map((item) => (
+                  <button key={item.id} type="button" className={`agenda-week__item is-${item.status}`} onClick={() => setSelectedId(item.id)}>
+                    <strong>{timeLabel(item.scheduled_for)} {item.customer_name}</strong>
+                    <small>{item.employee_name}</small>
+                  </button>
+                ))}
+              </article>
+            )
+          })}
+        </div>
+      )}
+
+      {view === 'list' && (
+        <article className="panel">
+          <div className="panel-head"><h4>{found.length} {found.length === 1 ? 'marcação' : 'marcações'}</h4><span className="chip">{found.filter(isOpen).length} em aberto</span></div>
+          <div className="record-list">
+            {found.slice(0, LIST_LIMIT).map((item) => row(item, true))}
+            {found.length === 0 && <p className="empty-state">Nenhuma marcação encontrada.</p>}
+            {found.length > LIST_LIMIT && <p className="touch-helper">A mostrar as {LIST_LIMIT} mais recentes. Refine a pesquisa para ver outras.</p>}
+          </div>
+        </article>
+      )}
+
+      {selected && !draft && (
+        <AppointmentDetails
+          key={selected.id} item={selected} businessName={settings.business_name} canManage={canManage}
+          onSave={onSave} onStart={onStart} onCancelSeries={onCancelSeries}
+          onEdit={() => setDraft({ item: selected, department: selected.department, day: toDateInput(new Date(selected.scheduled_for)) })}
+          onClose={() => setSelectedId('')}
+        />
+      )}
+      {draft && (
+        <AppointmentForm
+          accessToken={accessToken} draft={draft} departments={departments} appointments={appointments} customers={customers}
+          employees={employees} services={services} canCreateCustomer={canManageCustomers}
+          onCreateCustomer={onCreateCustomer} onSave={onSave} onStart={onStart}
+          onClose={() => { setDraft(null); setSelectedId('') }}
+        />
+      )}
+      {showBlocks && (
+        <BlocksModal
+          accessToken={accessToken} day={day} employees={employees.filter((employee) => employee.is_active_employee)}
+          onChanged={() => setRevision((current) => current + 1)} onClose={() => setShowBlocks(false)}
+        />
+      )}
+    </section>
+  )
 }

@@ -147,7 +147,7 @@ class Sale(SyncableModel):
         ordering = ["-created_at"]
 
     def recalculate_totals(self):
-        subtotal = sum(item.total_price for item in self.items.all())
+        subtotal = sum((item.total_price for item in self.items.filter(deleted_at__isnull=True)), Decimal("0.00"))
         self.subtotal = subtotal
         self.total_amount = max(Decimal("0.00"), subtotal - self.discount_amount)
 

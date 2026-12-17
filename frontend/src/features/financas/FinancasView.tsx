@@ -1,6 +1,7 @@
 import { useDeferredValue, useState } from 'react'
+import { createPortal } from 'react-dom'
 
-import { formatCurrency } from '../../lib/formatters'
+import { errorMessage, formatCurrency, toDateInput } from '../../lib/formatters'
 import { getSaleReceipt } from '../../lib/api'
 import type { CashSessionRecord, SaleReceipt, Transaction } from '../../types/models'
 
@@ -34,7 +35,7 @@ function formatDate(ts: number) {
 }
 
 function formatDateInput(ts: number) {
-  return new Date(ts).toISOString().slice(0, 10)
+  return toDateInput(ts)
 }
 
 function todayStart() {
@@ -82,7 +83,7 @@ export function FinancasView({ transactions, onCancelTransaction, onMarkAsPaid, 
 
   async function showReceipt(reprint = false) {
     if (!selectedTxn) return
-    try { setReceipt(await getSaleReceipt(accessToken, selectedTxn.id, reprint)) } catch (error) { setTransactionError(String(error)) }
+    try { setReceipt(await getSaleReceipt(accessToken, selectedTxn.id, reprint)) } catch (error) { setTransactionError(errorMessage(error)) }
   }
 
   async function runTransactionAction(action: () => Promise<void>) {
@@ -108,8 +109,8 @@ export function FinancasView({ transactions, onCancelTransaction, onMarkAsPaid, 
     if (preset === 'month') { setDateFrom(formatDateInput(monthStart())); setDateTo(now) }
   }
 
-  const fromTs = new Date(dateFrom).setHours(0, 0, 0, 0)
-  const toTs = new Date(dateTo).setHours(23, 59, 59, 999)
+  const fromTs = new Date(`${dateFrom}T00:00`).setHours(0, 0, 0, 0)
+  const toTs = new Date(`${dateTo}T00:00`).setHours(23, 59, 59, 999)
 
   const filtered = transactions.filter((t) => {
     if (t.created_at < fromTs || t.created_at > toTs) return false
@@ -146,6 +147,10 @@ export function FinancasView({ transactions, onCancelTransaction, onMarkAsPaid, 
     acc[t.payment_method] = (acc[t.payment_method] ?? 0) + t.total
     return acc
   }, {})
+
+  const receiptView = receipt && (
+    <article className="panel receipt-print"><div className="panel-head"><h4>{receipt.business.name}</h4><span>{receipt.number}{receipt.copy > 0 ? ` · 2.ª via ${receipt.copy}` : ''}</span></div><p>{[receipt.business.legal_name, receipt.business.nuit && `NUIT ${receipt.business.nuit}`].filter(Boolean).join(' · ')}<br />{[receipt.business.address, receipt.business.phone].filter(Boolean).join(' · ')}</p><div className="record-list">{receipt.items.map(item => <div className="record-row record-row--static" key={item.id}><span>{item.description} × {item.quantity}</span><strong>{formatCurrency(item.total_price)}</strong></div>)}</div><div className="summary-total"><span>Total</span><strong>{formatCurrency(receipt.total)}</strong></div><small>IVA incluído: {formatCurrency(receipt.tax_included)} · Operador: {receipt.operator}</small><p>{receipt.business.footer}</p></article>
+  )
 
   function handlePrint() {
     window.print()
@@ -201,7 +206,8 @@ export function FinancasView({ transactions, onCancelTransaction, onMarkAsPaid, 
               ))}
             </div>
 
-            {receipt && <article className="panel receipt-print"><div className="panel-head"><h4>{receipt.business.name}</h4><span>{receipt.number}{receipt.copy > 0 ? ` · 2.ª via ${receipt.copy}` : ''}</span></div><p>{receipt.business.legal_name} · NUIT {receipt.business.nuit}<br />{receipt.business.address} · {receipt.business.phone}</p><div className="record-list">{receipt.items.map(item => <div className="record-row record-row--static" key={item.id}><span>{item.description} × {item.quantity}</span><strong>{formatCurrency(item.total_price)}</strong></div>)}</div><div className="summary-total"><span>Total</span><strong>{formatCurrency(receipt.total)}</strong></div><small>IVA incluído: {formatCurrency(receipt.tax_included)} · Operador: {receipt.operator}</small><p>{receipt.business.footer}</p></article>}
+            {receiptView}
+            {receiptView && createPortal(<div id="receipt-print-area" aria-hidden="true">{receiptView}</div>, document.body)}
 
             <div className="summary-box">
               <div>

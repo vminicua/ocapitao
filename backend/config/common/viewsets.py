@@ -15,6 +15,9 @@ class SoftDeleteModelViewSet(viewsets.ModelViewSet):
             parsed = parse_datetime(sync_since)
             if parsed:
                 queryset = queryset.filter(updated_at__gt=parsed)
+        if not queryset.ordered:
+            # Sem ordem estável, a paginação pode repetir ou omitir registos.
+            queryset = queryset.order_by("created_at", "pk")
         return queryset
 
     def perform_destroy(self, instance):

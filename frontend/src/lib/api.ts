@@ -1,6 +1,8 @@
 import type {
   AppSettings,
   Appointment,
+  Availability,
+  ScheduleBlock,
   AuthSession,
   AuthUser,
   Customer,
@@ -40,20 +42,85 @@ function unwrapList<T>(payload: T[] | PaginatedResponse<T>): T[] {
   return Array.isArray(payload) ? payload : payload.results
 }
 
+/** Junta as mensagens de validação da API numa frase legível. */
+function describeError(body: string, status: number): string {
+  const messages: string[] = []
+  const collect = (value: unknown) => {
+    if (typeof value === 'string') messages.push(value)
+    else if (Array.isArray(value)) value.forEach(collect)
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect)
+  }
+  try {
+    const payload = JSON.parse(body) as unknown
+    collect(payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : payload)
+  } catch {
+    // Páginas de erro em HTML não interessam ao operador.
+  }
+  return [...new Set(messages)].join(' ') || `O servidor não conseguiu concluir o pedido (${status}).`
+}
+
+interface AuthHandlers {
+  refreshToken: string | null
+  onRefreshed: (accessToken: string) => void
+  onExpired: () => void
+}
+
+let auth: AuthHandlers | null = null
+let refreshing: Promise<string | null> | null = null
+
+export function configureAuth(handlers: AuthHandlers | null) {
+  auth = handlers
+}
+
+async function send(target: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(target, init)
+  } catch {
+    throw new Error('Não foi possível contactar o servidor local. Confirme que está ligado.')
+  }
+}
+
+/** Renova o acesso uma única vez, mesmo que vários pedidos falhem ao mesmo tempo. */
+function refreshAccess(): Promise<string | null> {
+  const current = auth
+  if (!current?.refreshToken) return Promise.resolve(null)
+  refreshing ??= (async () => {
+    const response = await send(`${API_BASE}/auth/token/refresh/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh: current.refreshToken }),
+    })
+    if (!response.ok) return null
+    const { access } = (await response.json()) as { access: string }
+    if (auth?.refreshToken === current.refreshToken) current.onRefreshed(access)
+    return access
+  })().finally(() => { refreshing = null })
+  return refreshing
+}
+
+async function fetchApi(target: string, init?: RequestInit, accessToken?: string): Promise<Response> {
+  const attempt = (token?: string) => {
+    const headers = new Headers(init?.headers)
+    headers.set('Content-Type', 'application/json')
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    return send(target, { ...init, headers })
+  }
+  let response = await attempt(accessToken)
+  if (response.status === 401 && accessToken) {
+    const renewed = await refreshAccess()
+    if (renewed) response = await attempt(renewed)
+    if (response.status === 401) {
+      auth?.onExpired()
+      throw new Error('A sessão expirou. Entre novamente.')
+    }
+  }
+  if (!response.ok) throw new Error(describeError(await response.text(), response.status))
+  return response
+}
+
 async function request<T>(path: string, init?: RequestInit, accessToken?: string): Promise<T> {
-  const headers = new Headers(init?.headers)
-  headers.set('Content-Type', 'application/json')
-
-  if (accessToken) {
-    headers.set('Authorization', `Bearer ${accessToken}`)
-  }
-
   const target = /^https?:\/\//.test(path) ? path : `${API_BASE}${path}`
-  const response = await fetch(target, { ...init, headers })
-  if (!response.ok) {
-    const message = await response.text()
-    throw new Error(message || `Falha ao comunicar com a API (${response.status}).`)
-  }
+  const response = await fetchApi(target, init, accessToken)
   if (response.status === 204) {
     return undefined as T
   }
@@ -173,8 +240,7 @@ export function getAnalytics(accessToken: string, dateFrom: string, dateTo: stri
 }
 
 export async function downloadAnalyticsCsv(accessToken: string, dateFrom: string, dateTo: string) {
-  const response = await fetch(`${API_BASE}/reports/analytics/?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}&export=csv`, { headers: { Authorization: `Bearer ${accessToken}` } })
-  if (!response.ok) throw new Error(await response.text())
+  const response = await fetchApi(`${API_BASE}/reports/analytics/?date_from=${encodeURIComponent(dateFrom)}&date_to=${encodeURIComponent(dateTo)}&export=csv`, undefined, accessToken)
   const url = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
   link.href = url; link.download = `relatorio-${dateFrom}-${dateTo}.csv`; link.click()
@@ -230,11 +296,11 @@ export function closeCashSession(accessToken: string, sessionId: string, closing
 }
 
 export function getOperationalSessions(accessToken: string, department: string) {
-  return requestList<OperationalSessionRecord>(`/operational-sessions/?department=${department}&status=open`, accessToken)
+  return requestList<OperationalSessionRecord>(`/operational-sessions/?department=${department}&status=active`, accessToken)
 }
 
-export function saveOperationalSessions(accessToken: string, department: string, sessions: JsonRecord[]) {
-  return createRecord<OperationalSessionRecord[]>('/operational-sessions/snapshot/', { department, sessions }, accessToken)
+export function saveOperationalSessions(accessToken: string, department: string, sessions: JsonRecord[], closedIds: string[]) {
+  return createRecord<OperationalSessionRecord[]>('/operational-sessions/snapshot/', { department, sessions, closed_ids: closedIds }, accessToken)
 }
 
 export function getServices(accessToken: string) {
@@ -271,6 +337,26 @@ export function updateAppointment(accessToken: string, appointmentId: string, pa
 
 export function startAppointment(accessToken: string, appointmentId: string) {
   return createRecord<{ appointment: Appointment; operational_session_id: string }>(`/appointments/${appointmentId}/start/`, {}, accessToken)
+}
+
+export function cancelAppointmentSeries(accessToken: string, appointmentId: string, reason: string) {
+  return createRecord<{ cancelled: number }>(`/appointments/${appointmentId}/cancel-series/`, { reason }, accessToken)
+}
+
+export function getAvailability(accessToken: string, params: Record<string, string>) {
+  return request<Availability>(`/appointments/availability/?${new URLSearchParams(params)}`, undefined, accessToken)
+}
+
+export function getScheduleBlocks(accessToken: string) {
+  return requestList<ScheduleBlock>('/schedule-blocks/', accessToken)
+}
+
+export function createScheduleBlock(accessToken: string, payload: JsonRecord) {
+  return createRecord<ScheduleBlock>('/schedule-blocks/', payload, accessToken)
+}
+
+export function deleteScheduleBlock(accessToken: string, blockId: string) {
+  return deleteRecord('/schedule-blocks/', blockId, accessToken)
 }
 
 export function getEmployees(accessToken: string) {

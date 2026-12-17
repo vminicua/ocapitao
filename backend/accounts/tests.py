@@ -132,3 +132,31 @@ class UserPermissionTests(APITestCase):
         self.assertFalse(admin.is_staff)
         self.assertTrue(admin.force_password_change)
         self.assertEqual(admin.username, "custom-admin")
+
+    @override_settings(INITIAL_ADMIN_PIN="7391")
+    def test_seed_never_overwrites_business_changes(self):
+        from barbershop.models import Service
+
+        call_command("seed_initial_data", verbosity=0)
+        Service.objects.filter(name="Corte normal").update(price="425.00", active=False)
+        role = Role.objects.get(code="cashier")
+        role.permissions.remove(Permission.objects.get(code="sync.manage"))
+
+        call_command("seed_initial_data", verbosity=0)
+
+        service = Service.objects.get(name="Corte normal")
+        self.assertEqual(str(service.price), "425.00")
+        self.assertFalse(service.active)
+        self.assertFalse(role.permissions.filter(code="sync.manage").exists())
+        self.assertTrue(role.permissions.filter(code="pos.manage").exists())
+
+    def test_non_superuser_cannot_grant_permission_they_lack(self):
+        extra = Permission.objects.create(module="settings", code="settings.manage", name="Gerir configurações")
+        self.client.force_authenticate(self.manager)
+        response = self.client.patch(
+            f"/api/roles/{self.manager_role.id}/",
+            {"permission_ids": [str(self.users_manage.id), str(extra.id)]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.manager_role.permissions.filter(pk=extra.pk).exists())

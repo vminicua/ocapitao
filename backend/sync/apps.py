@@ -25,6 +25,11 @@ class SyncConfig(AppConfig):
         if "runserver" in sys.argv and os.environ.get("RUN_MAIN") != "true":
             return
 
+        from django.conf import settings
+        if not settings.SYNC_ENABLED:
+            # A API cloud não abre túneis, não se sincroniza consigo própria nem faz backups SQLite.
+            return
+
         global _auto_connect_started
         if _auto_connect_started:
             return

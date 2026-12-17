@@ -1,9 +1,9 @@
-Coloque aqui o logotipo oficial com este nome:
+# Logótipo
 
-`ocapitao-logo.png`
+Cópias do logótipo oficial d'O Capitão (versão de 17 de dezembro de 2026):
 
-Caminho final:
+- `ocapitao-selo.svg`: selo redondo, usado na entrada, na barra do topo e no ícone da app.
+- `ocapitao-preto.svg`: só o traço a preto, usado nos recibos.
 
-`frontend/public/branding/ocapitao-logo.png`
-
-Depois reinicie a app para o logotipo aparecer no login e no navbar.
+Se o logótipo mudar, substitua estes ficheiros, `public/favicon.*`, `public/apple-touch-icon.png`,
+`src-tauri/icons/` e `src/components/layout/logoParts.ts` (as peças da animação de abertura).

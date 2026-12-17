@@ -13,7 +13,7 @@ interface LoginScreenProps {
 }
 
 function sanitizePin(value: string) {
-  return value.replace(/\D/g, '').slice(0, 4)
+  return value.replace(/\D/g, '').slice(0, 8)
 }
 
 export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
@@ -27,6 +27,7 @@ export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
     let cancelled = false
 
     async function loadUsers() {
+      setLoadingUsers(true)
       try {
         const nextUsers = await getLoginUsers()
         if (cancelled) {
@@ -51,7 +52,8 @@ export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+    // O servidor pode arrancar depois da aplicação.
+  }, [syncState.api_online])
 
   const canSubmit =
     !busy &&
@@ -59,7 +61,7 @@ export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
     !loadingUsers &&
     typeof selectedUserId === 'number' &&
     selectedUserId > 0 &&
-    pin.length === 4
+    pin.length >= 4
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -71,10 +73,6 @@ export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
   return (
     <main className="login-shell">
       <section className="login-panel login-panel--auth">
-        <div className="login-avatar">
-          <AppIcon name="user" className="app-icon" />
-        </div>
-
         <div className="login-header">
           <BrandMark compact />
           <h1 className="login-title">Entrar</h1>
@@ -118,7 +116,7 @@ export function LoginScreen({ busy, onLogin, syncState }: LoginScreenProps) {
               className="login-pill-input"
               type="password"
               inputMode="numeric"
-              maxLength={4}
+              maxLength={8}
               value={pin}
               placeholder="PIN"
               autoComplete="one-time-code"

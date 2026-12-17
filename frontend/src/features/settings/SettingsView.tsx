@@ -5,7 +5,7 @@ import { TouchNumberInput } from '../../components/touch/TouchNumberInput'
 import { TouchSelect } from '../../components/touch/TouchSelect'
 import { TouchTextarea } from '../../components/touch/TouchTextarea'
 import { showErrorAlert, showSuccessToast } from '../../lib/alerts'
-import { formatCurrency } from '../../lib/formatters'
+import { errorMessage, formatCurrency } from '../../lib/formatters'
 import type {
   AppSettings,
   BackupRecord,
@@ -68,6 +68,9 @@ interface SettingsFormState {
   receipt_footer: string
   printer_name: string
   business_hours: string
+  opening_time: string
+  closing_time: string
+  closed_weekdays: number[]
   backup_folder: string
   ssh_tunnel_command: string
   sync_interval_seconds: string
@@ -153,6 +156,9 @@ function buildSettingsForm(settings: AppSettings): SettingsFormState {
     receipt_footer: settings.receipt_footer,
     printer_name: settings.printer_name,
     business_hours: settings.business_hours,
+    opening_time: settings.opening_time.slice(0, 5),
+    closing_time: settings.closing_time.slice(0, 5),
+    closed_weekdays: settings.closed_weekdays ?? [],
     backup_folder: settings.backup_folder,
     ssh_tunnel_command: settings.ssh_tunnel_command,
     sync_interval_seconds: String(settings.sync_interval_seconds ?? ''),
@@ -333,9 +339,11 @@ export function SettingsView({
     finally { setBackupBusy(false) }
   }
 
+  // Os dados são recarregados periodicamente; só uma alteração real repõe o formulário.
+  const savedSettings = JSON.stringify(buildSettingsForm(settings))
   useEffect(() => {
-    setSettingsForm(buildSettingsForm(settings))
-  }, [settings])
+    setSettingsForm(JSON.parse(savedSettings) as SettingsFormState)
+  }, [savedSettings])
 
   useEffect(() => {
     if (roleForm.id && !roles.some((role) => role.id === roleForm.id)) {
@@ -407,7 +415,7 @@ export function SettingsView({
       void showSuccessToast('Configurações atualizadas.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar configurações', 'Confirme os dados e volte a tentar.')
+      void showErrorAlert('Falha ao guardar configurações', errorMessage(error, 'Confirme os dados e volte a tentar.'))
     } finally {
       setSavingSettings(false)
     }
@@ -434,7 +442,7 @@ export function SettingsView({
       void showSuccessToast('Perfil guardado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar perfil', 'Verifique se o código é único e tente novamente.')
+      void showErrorAlert('Falha ao guardar perfil', errorMessage(error, 'Verifique se o código é único e tente novamente.'))
     } finally {
       setSavingRole(false)
     }
@@ -475,7 +483,7 @@ export function SettingsView({
       void showSuccessToast('Utilizador guardado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar utilizador', 'Confirme o email, o username e o perfil selecionado.')
+      void showErrorAlert('Falha ao guardar utilizador', errorMessage(error, 'Confirme o email, o username e o perfil selecionado.'))
     } finally {
       setSavingUser(false)
     }
@@ -493,7 +501,7 @@ export function SettingsView({
       void showSuccessToast('Utilizador desativado.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao desativar utilizador', 'Tente novamente dentro de instantes.')
+      void showErrorAlert('Falha ao desativar utilizador', errorMessage(error, 'Tente novamente dentro de instantes.'))
     } finally {
       setSavingUser(false)
     }
@@ -521,7 +529,7 @@ export function SettingsView({
       void showSuccessToast('Categoria de serviço guardada.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar categoria', 'Confirme os dados da categoria e volte a tentar.')
+      void showErrorAlert('Falha ao guardar categoria', errorMessage(error, 'Confirme os dados da categoria e volte a tentar.'))
     } finally {
       setSavingServiceCategory(false)
     }
@@ -551,7 +559,7 @@ export function SettingsView({
       void showSuccessToast('Serviço guardado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar serviço', 'Confirme a duração, preço e categoria selecionada.')
+      void showErrorAlert('Falha ao guardar serviço', errorMessage(error, 'Confirme a duração, preço e categoria selecionada.'))
     } finally {
       setSavingService(false)
     }
@@ -660,7 +668,20 @@ export function SettingsView({
               <TouchInput label="Impressora padrão" value={settingsForm.printer_name} onChange={(value) => setSettingsForm((current) => ({ ...current, printer_name: value }))} />
               <TouchInput label="Pasta de backup" value={settingsForm.backup_folder} onChange={(value) => setSettingsForm((current) => ({ ...current, backup_folder: value }))} />
             </div>
-            <TouchTextarea label="Horário de funcionamento" value={settingsForm.business_hours} onChange={(value) => setSettingsForm((current) => ({ ...current, business_hours: value }))} rows={3} />
+            <div className="form-grid">
+              <label className="touch-field"><span className="touch-label">Abre às</span><input type="time" className="touch-input" value={settingsForm.opening_time} onChange={(event) => setSettingsForm((current) => ({ ...current, opening_time: event.target.value }))} /></label>
+              <label className="touch-field"><span className="touch-label">Fecha às</span><input type="time" className="touch-input" value={settingsForm.closing_time} onChange={(event) => setSettingsForm((current) => ({ ...current, closing_time: event.target.value }))} /></label>
+            </div>
+            <div className="touch-field">
+              <span className="touch-label">Dias abertos (a agenda só oferece estes dias)</span>
+              <div className="chip-group">
+                {['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((day, index) => {
+                  const open = !settingsForm.closed_weekdays.includes(index)
+                  return <button key={day} type="button" aria-pressed={open} className={`chip-button${open ? ' is-selected' : ''}`} onClick={() => setSettingsForm((current) => ({ ...current, closed_weekdays: open ? [...current.closed_weekdays, index] : current.closed_weekdays.filter((item) => item !== index) }))}>{day}</button>
+                })}
+              </div>
+            </div>
+            <TouchTextarea label="Horário (texto livre)" value={settingsForm.business_hours} onChange={(value) => setSettingsForm((current) => ({ ...current, business_hours: value }))} rows={3} />
             <div className="panel-head"><h4>Backups locais</h4><button className="primary-button" disabled={backupBusy || !canManageSettings} onClick={() => void handleCreateBackup()}>Criar backup agora</button></div>
             <div className="record-list">{backups.slice(0, 5).map(backup => <div className="record-row record-row--static" key={backup.file}><div className="record-main"><strong>{backup.file}</strong><small>{new Date(backup.created_at).toLocaleString('pt-MZ')} · {backup.reason}</small></div><button className="ghost-button" disabled={backupBusy || !canManageSettings} onClick={() => void handleRestoreBackup(backup.file)}>Restaurar</button></div>)}{backups.length === 0 && <p className="empty-state">Ainda não existem backups.</p>}</div>
           </article>

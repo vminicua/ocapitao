@@ -1,3 +1,5 @@
+from rest_framework import serializers
+
 from config.common.serializers import SyncableModelSerializer
 
 from .models import Settings
@@ -30,6 +32,9 @@ class SettingsSerializer(SyncableModelSerializer):
             "receipt_footer",
             "printer_name",
             "business_hours",
+            "opening_time",
+            "closing_time",
+            "closed_weekdays",
             "backup_folder",
             "ssh_tunnel_command",
             "sync_interval_seconds",
@@ -47,3 +52,15 @@ class SettingsSerializer(SyncableModelSerializer):
             "default_commission_percent",
             "dark_mode",
         ]
+
+    def validate_closed_weekdays(self, value):
+        if not isinstance(value, list) or any(type(day) is not int or not 0 <= day <= 6 for day in value):
+            raise serializers.ValidationError("Dias de fecho inválidos.")
+        if len(set(value)) == 7:
+            raise serializers.ValidationError("A casa tem de abrir pelo menos um dia por semana.")
+        return sorted(set(value))
+
+    def validate_appointment_slot_minutes(self, value):
+        if not 5 <= value <= 240:
+            raise serializers.ValidationError("O intervalo da agenda deve ficar entre 5 e 240 minutos.")
+        return value

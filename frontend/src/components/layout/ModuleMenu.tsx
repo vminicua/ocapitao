@@ -32,7 +32,7 @@ const moduleCards: Array<{
   {
     id: 'agenda',
     title: 'Agenda',
-    iconSrc: '/branding/icons/report-svgrepo-com.svg',
+    iconSrc: '/branding/icons/calendar.svg',
     tone: 'tone-sand',
   },
   {

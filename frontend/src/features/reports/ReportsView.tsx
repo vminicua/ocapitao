@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { downloadAnalyticsCsv, getAnalytics } from "../../lib/api";
 import { showErrorAlert } from "../../lib/alerts";
-import { formatCurrency } from "../../lib/formatters";
+import { errorMessage, formatCurrency, toDateInput } from "../../lib/formatters";
 import type {
   Appointment,
   CommissionRecord,
@@ -25,10 +25,8 @@ export function ReportsView({
   canExport,
 }: ReportsViewProps) {
   const accrued = commissions.filter((item) => item.status === "accrued");
-  const today = new Date().toISOString().slice(0, 10);
-  const monthAgo = new Date(Date.now() - 30 * 86400000)
-    .toISOString()
-    .slice(0, 10);
+  const today = toDateInput();
+  const monthAgo = toDateInput(Date.now() - 30 * 86400000);
   const [dateFrom, setDateFrom] = useState(monthAgo);
   const [dateTo, setDateTo] = useState(today);
   const [report, setReport] = useState<AnalyticsReport | null>(null);
@@ -37,7 +35,7 @@ export function ReportsView({
       getAnalytics(accessToken, dateFrom, dateTo)
         .then(setReport)
         .catch((error) =>
-          showErrorAlert("Falha ao carregar relatório", String(error)),
+          showErrorAlert("Falha ao carregar relatório", errorMessage(error)),
         ),
     [accessToken, dateFrom, dateTo],
   );
@@ -62,19 +60,21 @@ export function ReportsView({
             value={dateTo}
             onChange={(event) => setDateTo(event.target.value)}
           />
-          <button className="secondary-button" onClick={load}>
+          <button className="ghost-button" onClick={load}>
             Atualizar
           </button>
           <button
             className="primary-button"
             disabled={!canExport}
             onClick={() =>
-              void downloadAnalyticsCsv(accessToken, dateFrom, dateTo)
+              void downloadAnalyticsCsv(accessToken, dateFrom, dateTo).catch((error) =>
+                showErrorAlert("Falha ao exportar", errorMessage(error)),
+              )
             }
           >
             Exportar CSV
           </button>
-          <button className="secondary-button" disabled={!canExport} onClick={() => window.print()}>
+          <button className="ghost-button" disabled={!canExport} onClick={() => window.print()}>
             Imprimir / PDF
           </button>
         </div>
@@ -94,10 +94,7 @@ export function ReportsView({
         <article className="stat-card">
           <span>Pagamentos pendentes</span>
           <strong>
-            {report?.debts
-              ? formatCurrency(report.debts)
-              : appointments.filter((item) => item.payment_status !== "paid")
-                  .length}
+            {formatCurrency(report?.debts ?? 0)}
           </strong>
         </article>
         <article className="stat-card">
@@ -144,7 +141,7 @@ export function ReportsView({
                 <div className="record-main">
                   <strong>{item.description}</strong>
                   <small>
-                    {item.item_type} · {item.quantity} unidades
+                    {item.item_type === "service" ? "Serviço" : "Produto"} · {item.quantity} unidades
                   </small>
                 </div>
                 <strong>{formatCurrency(item.total)}</strong>

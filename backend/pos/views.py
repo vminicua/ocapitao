@@ -1,7 +1,8 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
-from django.db import models, transaction
+from django.db import transaction
 from django.db.models import Sum
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -13,6 +14,7 @@ from config.common.permissions import RoleBasedPermission
 from config.common.viewsets import SoftDeleteModelViewSet
 
 from .models import CashMovement, CashSession, Commission, OperationalSession, Payment, Sale, SaleItem
+from barbershop.models import Appointment
 from inventory.models import StockMovement
 from .serializers import (
     CashMovementSerializer,
@@ -24,6 +26,26 @@ from .serializers import (
     SaleItemSerializer,
     SaleSerializer,
 )
+
+
+ACTIVE_SESSION_STATUSES = [
+    OperationalSession.Status.OPEN, OperationalSession.Status.WAITING, OperationalSession.Status.IN_PROGRESS,
+    OperationalSession.Status.PAUSED, OperationalSession.Status.READY, OperationalSession.Status.AWAITING_PAYMENT,
+]
+
+
+def parse_amount(request, field):
+    try:
+        amount = Decimal(str((request.data or {}).get(field, "0")))
+    except InvalidOperation:
+        amount = None
+    if amount is None or not amount.is_finite() or amount < 0:
+        raise ValidationError({field: "Introduza um valor válido, igual ou superior a zero."})
+    return amount.quantize(Decimal("0.01"))
+
+
+def debt_receipt_note(sale):
+    return f"Recebimento de dívida {sale.receipt_number or sale.id}"
 
 
 class OperationalSessionViewSet(SoftDeleteModelViewSet):
@@ -38,7 +60,9 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
         status_value = self.request.query_params.get("status")
         if department:
             queryset = queryset.filter(department=department)
-        if status_value:
+        if status_value == "active":
+            queryset = queryset.filter(status__in=ACTIVE_SESSION_STATUSES)
+        elif status_value:
             queryset = queryset.filter(status=status_value)
         return queryset
 
@@ -46,6 +70,7 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
     def snapshot(self, request):
         department = (request.data or {}).get("department")
         sessions = (request.data or {}).get("sessions")
+        closed_ids = (request.data or {}).get("closed_ids")
         valid_departments = {choice for choice, _ in OperationalSession.Department.choices}
         if department not in valid_departments or not isinstance(sessions, list):
             raise ValidationError("Departamento ou lista de sessões inválida.")
@@ -56,6 +81,9 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
                 serializer.is_valid(raise_exception=True)
                 session_id = serializer.validated_data.get("id")
                 instance = OperationalSession.objects.filter(pk=session_id).first() if session_id else None
+                if instance and instance.status not in ACTIVE_SESSION_STATUSES:
+                    # Um envio atrasado não pode reabrir uma conta já paga ou cancelada.
+                    continue
                 if instance:
                     serializer = self.get_serializer(instance, data=payload, partial=True)
                     serializer.is_valid(raise_exception=True)
@@ -63,10 +91,16 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
                 else:
                     instance = serializer.save()
                 received_ids.append(instance.id)
-            OperationalSession.objects.filter(
-                department=department, status=OperationalSession.Status.OPEN, deleted_at__isnull=True
-            ).exclude(id__in=received_ids).update(status=OperationalSession.Status.CANCELLED)
-        queryset = self.get_queryset().filter(department=department, status=OperationalSession.Status.OPEN)
+            missing = OperationalSession.objects.filter(department=department, deleted_at__isnull=True).exclude(id__in=received_ids)
+            if isinstance(closed_ids, list):
+                # O cliente indica o que fechou; contas abertas noutro local ficam intactas.
+                missing = missing.filter(id__in=closed_ids, status__in=ACTIVE_SESSION_STATUSES)
+            else:
+                missing = missing.filter(status=OperationalSession.Status.OPEN)
+            for session in missing:
+                session.status = OperationalSession.Status.CANCELLED
+                session.save(update_fields=["status", "updated_at"])
+        queryset = self.get_queryset().filter(department=department, status__in=ACTIVE_SESSION_STATUSES)
         return Response(self.get_serializer(queryset, many=True).data)
 
     @action(detail=True, methods=["post"])
@@ -81,7 +115,7 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
             OperationalSession.Status.AWAITING_PAYMENT: {OperationalSession.Status.COMPLETED},
         }
         with transaction.atomic():
-            session = OperationalSession.objects.select_for_update().get(pk=pk, deleted_at__isnull=True)
+            session = get_object_or_404(OperationalSession.objects.select_for_update(), pk=pk, deleted_at__isnull=True)
             if target not in transitions.get(session.status, set()):
                 raise ValidationError("Transição de estado inválida.")
             session.status = target
@@ -125,9 +159,7 @@ class CashSessionViewSet(SoftDeleteModelViewSet):
         with transaction.atomic():
             if CashSession.objects.select_for_update().filter(status=CashSession.Status.OPEN, deleted_at__isnull=True).exists():
                 return Response({"detail": "Já existe um caixa aberto."}, status=status.HTTP_400_BAD_REQUEST)
-            opening_amount = Decimal(str((request.data or {}).get("opening_amount", "0")))
-            if opening_amount < 0:
-                return Response({"detail": "O fundo inicial não pode ser negativo."}, status=status.HTTP_400_BAD_REQUEST)
+            opening_amount = parse_amount(request, "opening_amount")
             session = CashSession.objects.create(
                 opened_by=request.user,
                 opened_at=timezone.now(),
@@ -146,7 +178,7 @@ class CashSessionViewSet(SoftDeleteModelViewSet):
     @action(detail=True, methods=["post"])
     def close(self, request, pk=None):
         with transaction.atomic():
-            session = CashSession.objects.select_for_update().get(pk=pk, status=CashSession.Status.OPEN)
+            session = get_object_or_404(CashSession.objects.select_for_update(), pk=pk, status=CashSession.Status.OPEN)
             cash_sales = Payment.objects.filter(
                 sale__session=session,
                 sale__status=Sale.Status.COMPLETED,
@@ -162,7 +194,7 @@ class CashSessionViewSet(SoftDeleteModelViewSet):
                 deleted_at__isnull=True,
             ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
             expected = session.opening_amount + cash_sales + reinforcements - withdrawals
-            closing_amount = Decimal(str((request.data or {}).get("closing_amount", "0")))
+            closing_amount = parse_amount(request, "closing_amount")
             session.expected_amount = expected
             session.closing_amount = closing_amount
             session.closed_by = request.user
@@ -224,21 +256,36 @@ class SaleViewSet(SoftDeleteModelViewSet):
     @action(detail=True, methods=["post"], url_path="receive-payment")
     def receive_payment(self, request, pk=None):
         with transaction.atomic():
-            sale = Sale.objects.select_for_update().get(pk=pk, deleted_at__isnull=True)
+            sale = get_object_or_404(Sale.objects.select_for_update(), pk=pk, deleted_at__isnull=True)
             if sale.status != Sale.Status.COMPLETED or sale.balance_due <= 0:
                 raise ValidationError("Esta venda não possui dívida pendente.")
-            if not CashSession.objects.filter(pk=sale.session_id, status=CashSession.Status.OPEN).exists():
-                raise ValidationError("O caixa associado à venda já não está aberto.")
+            cash_session = CashSession.objects.select_for_update().filter(
+                status=CashSession.Status.OPEN, deleted_at__isnull=True
+            ).first()
+            if not cash_session:
+                raise ValidationError("Abra o caixa antes de receber pagamentos.")
             method = (request.data or {}).get("method")
             valid_methods = {choice for choice, _ in Payment.Method.choices}
             if method not in valid_methods:
                 raise ValidationError({"method": "Método de pagamento inválido."})
             amount = sale.balance_due
             Payment.objects.create(sale=sale, method=method, amount=amount, paid_at=timezone.now())
+            if method == Payment.Method.CASH and sale.session_id != cash_session.id:
+                # A venda pertence a um caixa já fechado: o dinheiro entra no caixa atual.
+                CashMovement.objects.create(
+                    session=cash_session,
+                    movement_type=CashMovement.MovementType.REINFORCEMENT,
+                    amount=amount,
+                    notes=debt_receipt_note(sale),
+                    created_by=request.user,
+                )
             sale.amount_paid += amount
             sale.balance_due = Decimal("0.00")
             sale.payment_status = Sale.PaymentStatus.PAID
             sale.save(update_fields=["amount_paid", "balance_due", "payment_status", "updated_at"])
+            if sale.appointment_id:
+                sale.appointment.payment_status = Appointment.PaymentStatus.PAID
+                sale.appointment.save(update_fields=["payment_status", "updated_at"])
             from customers.loyalty import accrue_points
             accrue_points(sale)
         return Response(self.get_serializer(sale).data)
@@ -246,13 +293,13 @@ class SaleViewSet(SoftDeleteModelViewSet):
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
         with transaction.atomic():
-            sale = Sale.objects.select_for_update().prefetch_related("items").get(
-                pk=pk, deleted_at__isnull=True
+            sale = get_object_or_404(
+                Sale.objects.select_for_update().prefetch_related("items"), pk=pk, deleted_at__isnull=True
             )
             if sale.status != Sale.Status.COMPLETED:
                 raise ValidationError("A venda já foi cancelada ou ainda não foi concluída.")
             for item in sale.items.all():
-                if not item.product_id:
+                if not item.product_id or item.deleted_at:
                     continue
                 product = item.product.__class__.objects.select_for_update().get(pk=item.product_id)
                 stock_before = product.stock_quantity
@@ -273,21 +320,30 @@ class SaleViewSet(SoftDeleteModelViewSet):
             sale.status = Sale.Status.CANCELLED
             sale.notes = "\n".join(filter(None, [sale.notes, (request.data or {}).get("reason", "Venda cancelada")]))
             sale.save(update_fields=["status", "notes", "updated_at"])
-            sale.commissions.filter(status=Commission.Status.ACCRUED).update(
-                status=Commission.Status.REVERSED, notes="Estornada por cancelamento da venda", updated_at=timezone.now()
-            )
+            if sale.appointment_id:
+                sale.appointment.payment_status = Appointment.PaymentStatus.PENDING
+                sale.appointment.save(update_fields=["payment_status", "updated_at"])
+            for commission in sale.commissions.filter(status=Commission.Status.ACCRUED):
+                commission.status = Commission.Status.REVERSED
+                commission.notes = "Estornada por cancelamento da venda"
+                commission.save(update_fields=["status", "notes", "updated_at"])
+            for movement in CashMovement.objects.filter(
+                session__status=CashSession.Status.OPEN, notes=debt_receipt_note(sale), deleted_at__isnull=True
+            ):
+                movement.deleted_at = timezone.now()
+                movement.save(update_fields=["deleted_at", "updated_at"])
             from customers.loyalty import reverse_loyalty_and_promotions
             reverse_loyalty_and_promotions(sale)
         return Response(self.get_serializer(sale).data)
 
     @action(detail=True, methods=["get"])
     def receipt(self, request, pk=None):
-        sale = self.get_queryset().get(pk=pk)
+        sale = self.get_object()
         if request.query_params.get("reprint") == "true":
-            Sale.objects.filter(pk=sale.pk).update(
-                receipt_reprint_count=models.F("receipt_reprint_count") + 1,
-                updated_at=timezone.now(),
-            )
+            with transaction.atomic():
+                locked = Sale.objects.select_for_update().get(pk=sale.pk)
+                locked.receipt_reprint_count += 1
+                locked.save(update_fields=["receipt_reprint_count", "updated_at"])
             sale.refresh_from_db()
         from settings_app.models import Settings
         config = Settings.objects.first()
@@ -302,7 +358,7 @@ class SaleViewSet(SoftDeleteModelViewSet):
                 "nuit": config.nuit if config else "", "address": config.address if config else "",
                 "phone": config.phone if config else "", "header": config.receipt_header if config else "", "footer": config.receipt_footer if config else "",
             },
-            "customer": sale.customer_name or sale.label,
+            "customer": (sale.customer.full_name if sale.customer_id else sale.customer_name) or sale.label,
             "operator": sale.seller.user.get_full_name() if sale.seller_id else "",
             "items": self.get_serializer(sale).data["items"],
             "payments": self.get_serializer(sale).data["payments"],

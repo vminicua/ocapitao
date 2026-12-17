@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from accounts.models import Employee, Permission, Role, User
 from bar.models import Product, ProductCategory
+from barbershop.menu import apply_official_menu
 from barbershop.models import Service, ServiceCategory
 from settings_app.models import Settings
 
@@ -52,12 +53,15 @@ class Command(BaseCommand):
         ]
 
         permissions = {}
+        new_codes = set()
         for module, code, name in permissions_map:
-            permission, _ = Permission.objects.get_or_create(
+            permission, permission_created = Permission.objects.get_or_create(
                 code=code,
                 defaults={"module": module, "name": name},
             )
             permissions[code] = permission
+            if permission_created:
+                new_codes.add(code)
 
         role_specs = {
             "admin": {
@@ -138,14 +142,15 @@ class Command(BaseCommand):
 
         roles = {}
         for code, spec in role_specs.items():
-            role, _ = Role.objects.get_or_create(
+            role, role_created = Role.objects.get_or_create(
                 code=code,
                 defaults={"name": spec["name"], "description": spec["description"]},
             )
-            role.name = spec["name"]
-            role.description = spec["description"]
-            role.save(update_fields=["name", "description", "updated_at"])
-            role.permissions.set([permissions[item] for item in spec["permissions"]])
+            # Este comando corre em cada arranque: num perfil existente só acrescenta
+            # permissões novas, para não desfazer o que foi configurado na aplicação.
+            role.permissions.add(*[
+                permissions[item] for item in spec["permissions"] if role_created or item in new_codes
+            ])
             roles[code] = role
 
         if not User.objects.filter(email="admin@ocapitao.local").exists() and not default_pin:
@@ -182,6 +187,7 @@ class Command(BaseCommand):
                 "first_name": "Harox",
                 "last_name": "",
                 "role": roles["cashier"],
+                "department": Employee.Department.CASHIER,
                 "title": "Operador",
             },
             {
@@ -190,6 +196,7 @@ class Command(BaseCommand):
                 "first_name": "Hakeem",
                 "last_name": "",
                 "role": roles["barber"],
+                "department": Employee.Department.BARBERSHOP,
                 "title": "Operador",
             },
             {
@@ -198,11 +205,13 @@ class Command(BaseCommand):
                 "first_name": "Guebuza",
                 "last_name": "",
                 "role": roles["washer"],
+                "department": Employee.Department.CARWASH,
                 "title": "Operador",
             },
         ]
 
-        for spec in access_users:
+        # Só na instalação inicial: nunca recriar contas que foram alteradas ou renomeadas.
+        for spec in access_users if created else []:
             user, user_created = User.objects.get_or_create(
                 email=spec["email"],
                 defaults={
@@ -228,15 +237,15 @@ class Command(BaseCommand):
             Employee.objects.get_or_create(
                 user=user,
                 defaults={
-                    "department": Employee.Department.MANAGEMENT,
+                    "department": spec["department"],
                     "title": spec["title"],
                     "hire_date": timezone.localdate(),
                 },
             )
 
-        Settings.objects.get_or_create(
-            business_name="O Capitão",
-            defaults={
+        if not Settings.objects.exists():
+            Settings.objects.create(**{
+                "business_name": "O Capitão",
                 "legal_name": "O Capitão, Lda",
                 "city": "Maputo",
                 "country": "Moçambique",
@@ -257,8 +266,12 @@ class Command(BaseCommand):
                 "enable_low_stock_alerts": True,
                 "allow_negative_stock": False,
                 "require_pin_on_sale": True,
-            },
-        )
+            })
+
+        if Service.objects.exists() or Product.objects.exists():
+            # O catálogo já pertence ao negócio; renomear um serviço não deve fazê-lo reaparecer.
+            self.stdout.write(self.style.SUCCESS("Seeds iniciais verificadas; catálogo existente preservado."))
+            return
 
         bebidas, _ = ProductCategory.objects.get_or_create(name="Bebidas", department="bar", parent=None)
         snacks, _ = ProductCategory.objects.get_or_create(name="Snacks", department="bar", parent=None)
@@ -312,32 +325,11 @@ class Command(BaseCommand):
                 },
             )
 
-        cortes_root, _ = ServiceCategory.objects.get_or_create(name="Cortes", department="barbershop", parent=None)
-        barba_root, _ = ServiceCategory.objects.get_or_create(name="Barba", department="barbershop", parent=None)
-        tratamentos_root, _ = ServiceCategory.objects.get_or_create(name="Tratamentos", department="barbershop", parent=None)
+        apply_official_menu()
+
         lavagem_root_service, _ = ServiceCategory.objects.get_or_create(name="Lavagens", department="carwash", parent=None)
         detalhamento_root, _ = ServiceCategory.objects.get_or_create(name="Detalhamento", department="carwash", parent=None)
 
-        corte_classico, _ = ServiceCategory.objects.get_or_create(
-            name="Clássico",
-            department="barbershop",
-            parent=cortes_root,
-        )
-        fade_moderno, _ = ServiceCategory.objects.get_or_create(
-            name="Fade e modernos",
-            department="barbershop",
-            parent=cortes_root,
-        )
-        barba_modelada, _ = ServiceCategory.objects.get_or_create(
-            name="Modelada",
-            department="barbershop",
-            parent=barba_root,
-        )
-        hidratacao_capilar, _ = ServiceCategory.objects.get_or_create(
-            name="Capilar",
-            department="barbershop",
-            parent=tratamentos_root,
-        )
         lavagem_simples, _ = ServiceCategory.objects.get_or_create(
             name="Lavagem simples",
             department="carwash",
@@ -355,16 +347,12 @@ class Command(BaseCommand):
         )
 
         service_specs = [
-            ("barbershop", "Cortes", "Clássico", corte_classico, "Corte normal", 30, "350.00"),
-            ("barbershop", "Cortes", "Fade e modernos", fade_moderno, "Skin fade", 45, "500.00"),
-            ("barbershop", "Barba", "Modelada", barba_modelada, "Barba", 20, "200.00"),
-            ("barbershop", "Tratamentos", "Capilar", hidratacao_capilar, "Tratamento capilar", 45, "500.00"),
             ("carwash", "Lavagens", "Lavagem simples", lavagem_simples, "Lavagem simples", 40, "450.00"),
             ("carwash", "Lavagens", "Lavagem premium", lavagem_premium, "Lavagem completa", 60, "750.00"),
             ("carwash", "Detalhamento", "Interior", detalhamento_interior, "Aspiração interior", 25, "300.00"),
         ]
         for department, category, subcategory, category_ref, name, duration, price in service_specs:
-            service, _ = Service.objects.get_or_create(
+            Service.objects.get_or_create(
                 name=name,
                 department=department,
                 defaults={
@@ -376,13 +364,6 @@ class Command(BaseCommand):
                     "active": True,
                 },
             )
-            service.category = category
-            service.subcategory = subcategory
-            service.category_ref = category_ref
-            service.duration_minutes = duration
-            service.price = price
-            service.active = True
-            service.save()
 
         if created:
             self.stdout.write(self.style.SUCCESS("Utilizador admin criado com o PIN inicial definido no ambiente."))

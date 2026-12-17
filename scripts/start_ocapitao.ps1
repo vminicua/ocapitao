@@ -1,4 +1,4 @@
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+﻿$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = (Resolve-Path (Join-Path $scriptDir "..")).Path
 $backendDir = Join-Path $rootDir "backend"
 $frontendDir = Join-Path $rootDir "frontend"
@@ -131,7 +131,13 @@ Set-Location '$backendDir'
   $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
   Set-Location $frontendDir
   Clear-WorkspacePort -Port 1420
-  & $npmCmd run tauri:dev
+  if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    & $npmCmd run tauri:dev
+  } else {
+    # Sem Rust não há janela própria: a mesma app abre no browser.
+    Write-Host "A abrir a app no browser em http://localhost:1420. Feche esta janela para a desligar." -ForegroundColor Green
+    & $npmCmd run dev -- --open
+  }
 } finally {
   foreach ($process in $startedProcesses) {
     if ($null -ne $process -and -not $process.HasExited) {

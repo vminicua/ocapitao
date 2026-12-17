@@ -4,7 +4,7 @@ import { TouchInput } from '../../components/touch/TouchInput'
 import { TouchNumberInput } from '../../components/touch/TouchNumberInput'
 import { TouchTextarea } from '../../components/touch/TouchTextarea'
 import { showErrorAlert, showSuccessToast } from '../../lib/alerts'
-import { formatCurrency, formatDateTime } from '../../lib/formatters'
+import { errorMessage, formatCurrency, formatDateTime } from '../../lib/formatters'
 import type { Appointment, Customer, EmployeeRecord, Vehicle } from '../../types/models'
 
 interface CustomersViewProps {
@@ -96,10 +96,10 @@ export function CustomersView({ customers, appointments, vehicles, employees, ca
 
   const selectedCustomer = modalForm?.id ? customers.find((c) => c.id === modalForm.id) : null
   const customerAppointments = selectedCustomer
-    ? appointments.filter((a) => a.customer_name === selectedCustomer.full_name)
+    ? appointments.filter((a) => a.customer_id === selectedCustomer.id && ['completed', 'in_progress'].includes(a.status))
     : []
   const customerVehicles = selectedCustomer
-    ? vehicles.filter((v) => v.customer_name === selectedCustomer.full_name)
+    ? vehicles.filter((v) => v.customer_id === selectedCustomer.id)
     : []
 
   async function handleSave() {
@@ -126,7 +126,7 @@ export function CustomersView({ customers, appointments, vehicles, employees, ca
       void showSuccessToast('Cliente guardado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar cliente', 'Verifique os dados e tente novamente.')
+      void showErrorAlert('Falha ao guardar cliente', errorMessage(error, 'Verifique os dados e tente novamente.'))
     } finally {
       setSaving(false)
     }

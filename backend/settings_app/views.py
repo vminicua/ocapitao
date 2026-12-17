@@ -12,8 +12,9 @@ class SettingsViewSet(SoftDeleteModelViewSet):
     serializer_class = SettingsSerializer
     permission_classes = [IsAuthenticated, RoleBasedPermission]
     allowed_permissions = {
-        "list": ["settings.view", "settings.manage"],
-        "retrieve": ["settings.view", "settings.manage"],
+        # Todos os operadores precisam de ler módulos ativos, moeda e dados do recibo.
+        "list": ["settings.view", "settings.manage", "dashboard.view", "pos.view", "pos.manage"],
+        "retrieve": ["settings.view", "settings.manage", "dashboard.view", "pos.view", "pos.manage"],
         "create": ["settings.manage"],
         "update": ["settings.manage"],
         "partial_update": ["settings.manage"],

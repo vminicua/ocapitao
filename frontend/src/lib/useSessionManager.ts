@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { PosCartItem } from '../types/models'
+import { showWarningToast } from './alerts'
 import { getOperationalSessions, saveOperationalSessions } from './api'
 
 export interface Session {
@@ -67,6 +68,27 @@ function save(dept: DeptKind, data: StoredData) {
   } catch {}
 }
 
+const focusKey = (dept: DeptKind) => `dept-focus-${dept}`
+
+/** Conta que deve ficar selecionada quando o módulo abrir (por exemplo, vinda da agenda). */
+export function focusSession(dept: DeptKind, sessionId: string) {
+  sessionStorage.setItem(focusKey(dept), sessionId)
+}
+
+/** Envios em curso: quem abrir o módulo a seguir espera por eles antes de ler o servidor. */
+const savesInFlight = new Map<DeptKind, Promise<unknown>>()
+
+function mergeItems(target: PosCartItem[], incoming: PosCartItem[], prefix: string): PosCartItem[] {
+  const merged = [...target]
+  for (const item of incoming) {
+    const key = item.product_id ?? item.service_id ?? item.label
+    const index = merged.findIndex((entry) => (entry.product_id ?? entry.service_id ?? entry.label) === key)
+    if (index >= 0) merged[index] = { ...merged[index], quantity: merged[index].quantity + item.quantity }
+    else merged.push({ ...item, uid: `${prefix}-${item.uid}-${Date.now()}` })
+  }
+  return merged
+}
+
 export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   const initial = useRef(load(dept))
   const counterRef = useRef(extractMaxN(initial.current.sessions, LABELS[dept]))
@@ -74,11 +96,17 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   const [sessions, setSessions] = useState<Session[]>(initial.current.sessions)
   const [activeId, setActiveId] = useState<string>(initial.current.activeId)
   const hydrated = useRef(false)
+  const sessionsRef = useRef(sessions)
+  const knownIds = useRef(new Set(sessions.map((session) => session.id)))
+  const closedIds = useRef(new Set<string>())
+  const pendingSave = useRef<(() => void) | null>(null)
+  const warned = useRef(false)
 
   useEffect(() => {
     if (!accessToken) return
     let cancelled = false
-    void getOperationalSessions(accessToken, dept)
+    void (savesInFlight.get(dept) ?? Promise.resolve())
+      .then(() => getOperationalSessions(accessToken, dept))
       .then((records) => {
         if (cancelled) return
         if (records.length > 0) {
@@ -97,7 +125,11 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
             created_at: new Date(record.created_at).getTime(),
           }))
           setSessions(restored)
-          setActiveId(restored[0].id)
+          const restoredIds = new Set(restored.map((session) => session.id))
+          knownIds.current = restoredIds
+          const focused = sessionStorage.getItem(focusKey(dept))
+          sessionStorage.removeItem(focusKey(dept))
+          setActiveId((current) => [focused, current].find((id) => id && restoredIds.has(id)) ?? restored[0].id)
           counterRef.current = extractMaxN(restored, LABELS[dept])
         }
         hydrated.current = true
@@ -108,25 +140,50 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
 
   // Persist on every change
   useEffect(() => {
+    sessionsRef.current = sessions
     save(dept, { sessions, activeId })
+    const ids = new Set(sessions.map((session) => session.id))
+    for (const id of knownIds.current) if (!ids.has(id)) closedIds.current.add(id)
+    knownIds.current = ids
     if (!accessToken || !hydrated.current) return
-    const timer = window.setTimeout(() => {
-      void saveOperationalSessions(accessToken, dept, sessions.map((session) => ({
-        id: session.id,
-        label: session.label,
-        client_name: session.clientName ?? '',
-        customer_id: session.customerId ?? null,
-        vehicle_id: session.vehicleId ?? null,
-        responsible_id: session.responsibleId ?? null,
-        phone: session.phone ?? '',
-        vehicle_plate: session.vehiclePlate ?? '',
-        items: session.items,
-        discount_amount: session.discount,
-        status: session.status ?? 'open',
-      })))
-    }, 400)
+    const push = () => {
+      pendingSave.current = null
+      const closing = [...closedIds.current]
+      const previous = savesInFlight.get(dept) ?? Promise.resolve()
+      const current: Promise<unknown> = previous
+        .then(() => saveOperationalSessions(accessToken, dept, sessions.map((session) => ({
+          id: session.id,
+          label: session.label,
+          client_name: session.clientName ?? '',
+          customer_id: session.customerId ?? null,
+          vehicle_id: session.vehicleId ?? null,
+          responsible_id: session.responsibleId ?? null,
+          phone: session.phone ?? '',
+          vehicle_plate: session.vehiclePlate ?? '',
+          items: session.items,
+          discount_amount: session.discount,
+          status: session.status ?? 'open',
+        })), closing))
+        .then(() => {
+          closing.forEach((id) => closedIds.current.delete(id))
+          warned.current = false
+        })
+        .catch(() => {
+          if (!warned.current) void showWarningToast('As contas abertas ainda não foram guardadas no servidor.')
+          warned.current = true
+        })
+        .finally(() => {
+          if (savesInFlight.get(dept) === current) savesInFlight.delete(dept)
+        })
+      savesInFlight.set(dept, current)
+    }
+    pendingSave.current = push
+    const timer = window.setTimeout(push, 400)
     return () => window.clearTimeout(timer)
   }, [accessToken, dept, sessions, activeId])
+
+  // Ao sair do módulo, a última alteração não pode ficar por enviar.
+  useEffect(() => () => pendingSave.current?.(), [])
 
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0]
 
@@ -155,23 +212,14 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   }
 
   function closeSession(id: string) {
-    setSessions((prev) => {
-      const next = prev.filter((s) => s.id !== id)
-      if (next.length === 0) {
-        const fresh: Session = {
-          id: gid(dept),
-          label: `${LABELS[dept]} 1`,
-          items: [],
-          discount: 0,
-          created_at: Date.now(),
-        }
-        counterRef.current = 2
-        setActiveId(fresh.id)
-        return [fresh]
-      }
-      if (id === activeId) setActiveId(next[0].id)
-      return next
-    })
+    let next = sessionsRef.current.filter((session) => session.id !== id)
+    if (next.length === 0) {
+      next = [{ id: gid(dept), label: `${LABELS[dept]} 1`, items: [], discount: 0, created_at: Date.now() }]
+      counterRef.current = 2
+    }
+    sessionsRef.current = next
+    setSessions(next)
+    setActiveId((current) => (next.some((session) => session.id === current) ? current : next[0].id))
   }
 
   function renameSession(id: string, label: string) {
@@ -250,73 +298,35 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   function mergeSessions(targetId: string, sourceIds: string[]) {
     if (sourceIds.length === 0) return
     setSessions((prev) => {
-      const target = prev.find((s) => s.id === targetId)
-      if (!target) return prev
-      const sources = prev.filter((s) => sourceIds.includes(s.id))
-      const merged = [...target.items]
-      for (const src of sources) {
-        for (const item of src.items) {
-          const k = item.product_id ?? item.service_id ?? item.label
-          const exist = merged.find((i) => (i.product_id ?? i.service_id ?? i.label) === k)
-          if (exist) {
-            const idx = merged.indexOf(exist)
-            merged[idx] = { ...exist, quantity: exist.quantity + item.quantity }
-          } else {
-            merged.push({ ...item, uid: `mg-${item.uid}-${Date.now()}` })
-          }
-        }
-      }
+      const incoming = prev.filter((session) => sourceIds.includes(session.id)).flatMap((session) => session.items)
       return prev
-        .filter((s) => !sourceIds.includes(s.id))
-        .map((s) => (s.id === targetId ? { ...s, items: merged } : s))
+        .filter((session) => !sourceIds.includes(session.id))
+        .map((session) => (session.id === targetId ? { ...session, items: mergeItems(session.items, incoming, 'mg') } : session))
     })
     setActiveId(targetId)
   }
 
   /** Pull items from a session in another department into the current active session. */
   function crossDeptMerge(sourceDept: DeptKind, sourceSessionId: string) {
-    const storageKey = `dept-sessions-${sourceDept}`
-    try {
-      const raw = localStorage.getItem(storageKey)
-      if (!raw) return
-      const stored = JSON.parse(raw) as StoredData
-      const src = stored.sessions.find((s) => s.id === sourceSessionId)
-      if (!src || src.items.length === 0) return
+    const stored = load(sourceDept)
+    const source = stored.sessions.find((session) => session.id === sourceSessionId)
+    if (!source || source.items.length === 0) return
+    setSessions((prev) => prev.map((session) =>
+      session.id === activeId ? { ...session, items: mergeItems(session.items, source.items, 'xd') } : session))
 
-      // Absorb items into current active session
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== activeId) return s
-          const merged = [...s.items]
-          for (const item of src.items) {
-            const k = item.product_id ?? item.service_id ?? item.label
-            const exist = merged.find((i) => (i.product_id ?? i.service_id ?? i.label) === k)
-            if (exist) {
-              const idx = merged.indexOf(exist)
-              merged[idx] = { ...exist, quantity: exist.quantity + item.quantity }
-            } else {
-              merged.push({ ...item, uid: `xd-${item.uid}-${Date.now()}` })
-            }
-          }
-          return { ...s, items: merged }
-        }),
-      )
-
-      // Remove session from source dept in localStorage
-      const remaining = stored.sessions.filter((s) => s.id !== sourceSessionId)
-      if (remaining.length === 0) {
-        const newId = gid(sourceDept)
-        save(sourceDept, {
-          sessions: [{ id: newId, label: `${LABELS[sourceDept]} 1`, items: [], discount: 0, created_at: Date.now() }],
-          activeId: newId,
-        })
-      } else {
-        save(sourceDept, {
-          sessions: remaining,
-          activeId: stored.activeId === sourceSessionId ? remaining[0].id : stored.activeId,
-        })
-      }
-    } catch {}
+    const remaining = stored.sessions.filter((session) => session.id !== sourceSessionId)
+    if (remaining.length === 0) {
+      remaining.push({ id: gid(sourceDept), label: `${LABELS[sourceDept]} 1`, items: [], discount: 0, created_at: Date.now() })
+    }
+    save(sourceDept, {
+      sessions: remaining,
+      activeId: stored.activeId === sourceSessionId ? remaining[0].id : stored.activeId,
+    })
+    if (accessToken) {
+      // Sem isto, a conta de origem voltaria a aparecer e seria cobrada duas vezes.
+      void saveOperationalSessions(accessToken, sourceDept, [], [sourceSessionId]).catch(() =>
+        showWarningToast('Confirme a conta de origem: pode ainda estar aberta no outro departamento.'))
+    }
   }
 
   /** Read sessions with items from other departments (snapshot from localStorage). */

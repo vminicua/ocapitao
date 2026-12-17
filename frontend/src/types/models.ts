@@ -101,16 +101,42 @@ export interface Appointment {
   department: 'barbershop' | 'carwash'
   customer_name: string
   customer_id?: string
+  customer_phone?: string
   employee_name: string
   employee_id?: string
   service_name: string
   service_id?: string
+  extra_service_ids?: string[]
   scheduled_for: string
+  ends_at: string
+  duration_minutes?: number | null
+  cancel_reason?: string
+  series_id?: string | null
   status: string
   payment_status: string
   walk_in: boolean
   price: number | string
   notes?: string
+}
+
+export interface Availability {
+  date: string
+  closed: boolean
+  opens_at: string | null
+  closes_at: string | null
+  slots: Array<{ start: string; employee_ids: string[] }>
+  blocks: Array<{ id: string; employee_id: string | null; reason: string; starts_at: string; ends_at: string }>
+}
+
+export interface ScheduleBlock {
+  id: string
+  employee_id: string | null
+  employee_name: string
+  starts_at: string
+  ends_at: string
+  repeats_weekly: boolean
+  repeat_until: string | null
+  reason: string
 }
 
 export interface Vehicle {
@@ -142,6 +168,9 @@ export interface AppSettings {
   receipt_footer: string
   printer_name: string
   business_hours: string
+  opening_time: string
+  closing_time: string
+  closed_weekdays: number[]
   backup_folder: string
   ssh_tunnel_command: string
   sync_interval_seconds: number
@@ -317,6 +346,7 @@ export interface SaleRecord {
   balance_due: number | string
   payment_status: 'pending' | 'partial' | 'paid'
   status: 'draft' | 'completed' | 'cancelled'
+  receipt_number?: string
   notes?: string
   created_at: string
   items: Array<{

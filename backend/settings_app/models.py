@@ -1,3 +1,5 @@
+from datetime import time
+
 from django.db import models
 
 from config.common.models import SyncableModel
@@ -21,6 +23,9 @@ class Settings(SyncableModel):
     receipt_footer = models.TextField(blank=True)
     printer_name = models.CharField(max_length=120, blank=True)
     business_hours = models.TextField(blank=True)
+    opening_time = models.TimeField(default=time(8, 0))
+    closing_time = models.TimeField(default=time(22, 0))
+    closed_weekdays = models.JSONField(default=list, blank=True, help_text="0 = segunda, 6 = domingo.")
     backup_folder = models.CharField(max_length=255, blank=True)
     ssh_tunnel_command = models.TextField(
         blank=True,

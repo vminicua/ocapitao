@@ -372,6 +372,9 @@ class CompleteSaleSerializer(serializers.Serializer):
         from .models import DocumentSequence
         year = timezone.localdate().year
         sequence, _ = DocumentSequence.objects.select_for_update().get_or_create(key=f"sale-{year}")
+        # Uma base restaurada ou sincronizada pode já conter números desta série.
+        while Sale.objects.filter(receipt_number=f"OC-{year}-{sequence.next_number:06d}").exists():
+            sequence.next_number += 1
         sale.receipt_number = f"OC-{year}-{sequence.next_number:06d}"
         sale.receipt_issued_at = timezone.now()
         sequence.next_number += 1
@@ -405,17 +408,16 @@ class CompleteSaleSerializer(serializers.Serializer):
         accrue_points(sale)
 
         if operational_session:
-            OperationalSession.objects.filter(pk=operational_session.id).update(
-                status=OperationalSession.Status.COMPLETED,
-                completed_at=timezone.now(),
-                updated_at=timezone.now(),
-            )
+            operational_session.status = OperationalSession.Status.COMPLETED
+            operational_session.completed_at = timezone.now()
+            operational_session.save(update_fields=["status", "completed_at", "updated_at"])
         if sale.appointment_id:
-            Appointment.objects.filter(pk=sale.appointment_id).update(
-                status=Appointment.Status.COMPLETED,
-                payment_status=Appointment.PaymentStatus.PAID if sale.payment_status == Sale.PaymentStatus.PAID else Appointment.PaymentStatus.PENDING,
-                updated_at=timezone.now(),
+            appointment = sale.appointment
+            appointment.status = Appointment.Status.COMPLETED
+            appointment.payment_status = (
+                Appointment.PaymentStatus.PAID if sale.payment_status == Sale.PaymentStatus.PAID else Appointment.PaymentStatus.PENDING
             )
+            appointment.save(update_fields=["status", "payment_status", "updated_at"])
         return sale
 
 

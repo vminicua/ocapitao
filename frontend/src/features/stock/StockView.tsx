@@ -6,7 +6,7 @@ import { TouchNumberInput } from '../../components/touch/TouchNumberInput'
 import { TouchSelect } from '../../components/touch/TouchSelect'
 import { TouchTextarea } from '../../components/touch/TouchTextarea'
 import { showErrorAlert, showSuccessToast } from '../../lib/alerts'
-import { formatCurrency, formatDateTime, toNumber } from '../../lib/formatters'
+import { errorMessage, formatCurrency, formatDateTime, toNumber } from '../../lib/formatters'
 import type {
   AuthUser,
   DepartmentId,
@@ -303,7 +303,7 @@ export function StockView({
       setProductModal((f) => f ? { ...f, image_url: dataUrl } : f)
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao carregar imagem', 'Tente novamente com outro ficheiro.')
+      void showErrorAlert('Falha ao carregar imagem', errorMessage(error, 'Tente novamente com outro ficheiro.'))
     } finally {
       event.target.value = ''
     }
@@ -330,7 +330,7 @@ export function StockView({
       void showSuccessToast('Categoria guardada com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar categoria', 'Verifique o nome e tente novamente.')
+      void showErrorAlert('Falha ao guardar categoria', errorMessage(error, 'Verifique o nome e tente novamente.'))
     } finally {
       setSavingCategory(false)
     }
@@ -368,7 +368,7 @@ export function StockView({
       void showSuccessToast('Artigo guardado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao guardar artigo', 'Confirme os dados e tente novamente.')
+      void showErrorAlert('Falha ao guardar artigo', errorMessage(error, 'Confirme os dados e tente novamente.'))
     } finally {
       setSavingProduct(false)
     }
@@ -394,7 +394,7 @@ export function StockView({
       void showSuccessToast('Movimento registado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao registar movimento', 'Verifique o stock, a quantidade e o tipo de movimento.')
+      void showErrorAlert('Falha ao registar movimento', errorMessage(error, 'Verifique o stock, a quantidade e o tipo de movimento.'))
     } finally {
       setSavingMovement(false)
     }
@@ -406,7 +406,7 @@ export function StockView({
       void showSuccessToast('Movimento anulado com sucesso.')
     } catch (error) {
       console.error(error)
-      void showErrorAlert('Falha ao anular movimento', 'Só o movimento mais recente de cada artigo pode ser anulado.')
+      void showErrorAlert('Falha ao anular movimento', errorMessage(error, 'Só o movimento mais recente de cada artigo pode ser anulado.'))
     }
   }
 
