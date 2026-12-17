@@ -2,10 +2,13 @@ import { useState } from 'react'
 
 import { CalculatorModal } from '../../components/modals/CalculatorModal'
 import { PaymentModal } from '../../components/modals/PaymentModal'
-import { ClientAutocomplete } from '../../components/shared/ClientAutocomplete'
+import { ClientField } from '../../components/shared/ClientField'
+import { AccountHistory } from '../../components/shared/AccountHistory'
 import { SplitMergeModal } from '../../components/modals/SplitMergeModal'
 import { accountLabel, formatCurrency, toNumber } from '../../lib/formatters'
 import { useSessionManager } from '../../lib/useSessionManager'
+import { usePromotions } from '../../lib/usePromotions'
+import { LoyaltyCard } from '../../components/shared/LoyaltyCard'
 import type { Customer, EmployeeRecord, PosCartItem, Product, SaleRecord, Transaction } from '../../types/models'
 
 interface BarViewProps {
@@ -15,6 +18,8 @@ interface BarViewProps {
   employees: EmployeeRecord[]
   onTransactionComplete: (transaction: Transaction) => Promise<SaleRecord>
   canApplyDiscount: boolean
+  onCreateCustomer?: (name: string, phone: string) => Promise<Customer>
+  onMarkAsPaid: (saleId: string, method: string) => Promise<void>
 }
 
 const CARD_TONES = [
@@ -33,10 +38,12 @@ function groupBy<T>(arr: T[], key: (item: T) => string): Record<string, T[]> {
   }, {})
 }
 
-export function BarView({ accessToken, products, customers, employees, onTransactionComplete, canApplyDiscount }: BarViewProps) {
+export function BarView({ accessToken, products, customers, employees, onTransactionComplete, canApplyDiscount, onCreateCustomer, onMarkAsPaid }: BarViewProps) {
   const sm = useSessionManager('bar', accessToken)
+  const promotions = usePromotions(accessToken, sm.active.customerId, sm.active.items)
   const [search, setSearch] = useState('')
   const [showCalc, setShowCalc] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [showPayment, setShowPayment] = useState(false)
   const [splitMode, setSplitMode] = useState<'split' | 'merge' | null>(null)
   const [editingLabel, setEditingLabel] = useState<string | null>(null)
@@ -105,6 +112,7 @@ export function BarView({ accessToken, products, customers, employees, onTransac
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="chip">{sm.sessions.length} mesa{sm.sessions.length !== 1 ? 's' : ''}</span>
           {totalActive > 0 && <span className="chip">{formatCurrency(totalActive)} em aberto</span>}
+          <button type="button" className="ghost-button" onClick={() => setShowHistory(true)}>Histórico</button>
           <button type="button" className="ghost-button" onClick={() => setShowCalc(true)}>🧮 Calculadora</button>
           <button type="button" className="primary-button" onClick={() => sm.addSession()}>+ Nova Mesa</button>
         </div>
@@ -245,19 +253,23 @@ export function BarView({ accessToken, products, customers, employees, onTransac
               {sm.active.items.length > 1 && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('split')}>Dividir</button>
               )}
-              {sm.sessions.length > 1 && (
+              {(sm.others.length > 0 || sm.sessions.some((item) => item.id !== sm.activeId && item.items.length > 0)) && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('merge')}>Juntar</button>
               )}
             </div>
           </div>
 
           <div className="dept-cart-meta">
-            <ClientAutocomplete
-              value={sm.active.clientName ?? ''}
-              onChange={(name, customer) => sm.setMeta(sm.activeId, { clientName: name, customerId: customer?.id })}
+            <ClientField
+              key={sm.activeId}
+              session={sm.active}
               customers={customers}
-              placeholder="Nome do cliente (opcional)"
+              related={sm.related}
+              onChange={(meta) => sm.setMeta(sm.activeId, meta)}
+              onCreate={onCreateCustomer}
+              onMerge={(id) => sm.mergeSessions(sm.activeId, [id])}
             />
+            {promotions.offer > 0 && promotions.statuses.map((status) => <LoyaltyCard key={status.id} status={status} />)}
             <select className="touch-input" value={sm.active.responsibleId ?? ''} onChange={(e) => sm.setMeta(sm.activeId, { responsibleId: e.target.value || undefined })}>
               <option value="">Empregado responsável</option>
               {employees.filter(e => e.is_active_employee && (e.department === 'bar' || e.department === 'management')).map(e => <option key={e.id} value={e.id}>{e.user.display_name || e.user.email}</option>)}
@@ -312,9 +324,15 @@ export function BarView({ accessToken, products, customers, employees, onTransac
                   <span>−{formatCurrency(sm.active.discount)}</span>
                 </div>
               )}
+              {promotions.offer > 0 && (
+                <div className="dept-cart-subtotal dept-cart-subtotal--discount">
+                  <span>{promotions.offerName}</span>
+                  <span>−{formatCurrency(promotions.offer)}</span>
+                </div>
+              )}
               <div className="dept-cart-total-row">
                 <span>Total</span>
-                <strong>{formatCurrency(activeTotal)}</strong>
+                <strong>{formatCurrency(Math.max(0, activeTotal - promotions.offer))}</strong>
               </div>
             </div>
             <button
@@ -339,10 +357,22 @@ export function BarView({ accessToken, products, customers, employees, onTransac
         </aside>
       </div>
 
+      {showHistory && (
+        <AccountHistory
+          accessToken={accessToken}
+          department="bar"
+          onOpen={(id) => { if (sm.sessions.some((item) => item.id === id)) { sm.setActiveId(id); setShowHistory(false) } }}
+          onMarkAsPaid={onMarkAsPaid}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+
       {showCalc && <CalculatorModal onClose={() => setShowCalc(false)} />}
 
       {showPayment && (
         <PaymentModal
+          accessToken={accessToken}
+          customerId={sm.active.customerId}
           label={accountLabel(sm.active.label, sm.active.clientName)}
           source="bar"
           items={sm.active.items}
@@ -358,10 +388,9 @@ export function BarView({ accessToken, products, customers, employees, onTransac
           mode={splitMode}
           active={sm.active}
           sessions={sm.sessions}
-          crossDeptSessions={splitMode === 'merge' ? sm.getOtherDeptSessions() : []}
+          others={sm.others}
           onSplit={(uids) => { sm.splitSession(sm.activeId, uids); setSplitMode(null) }}
-          onMerge={(ids) => { sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
-          onMergeCross={(dept, id) => { sm.crossDeptMerge(dept, id); setSplitMode(null) }}
+          onMerge={async (ids) => { await sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
           onClose={() => setSplitMode(null)}
         />
       )}

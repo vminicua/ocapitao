@@ -78,6 +78,37 @@ class PromotionSerializer(SyncableModelSerializer):
     def get_eligible_services(self, obj):
         return [{"id": str(service.id), "name": service.name} for service in obj.eligible_services.all()]
 
+    def validate_threshold_count(self, value):
+        if value < 1:
+            raise serializers.ValidationError("Indique pelo menos 1 serviço pago.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        def current(name):
+            return attrs.get(name, getattr(self.instance, name, None) if self.instance else None)
+
+        if "eligible_services" in attrs:
+            department = current("department")
+            if not attrs["eligible_services"]:
+                raise serializers.ValidationError({"eligible_service_ids": "Escolha pelo menos um serviço aplicável."})
+            if any(service.department != department for service in attrs["eligible_services"]):
+                raise serializers.ValidationError({"eligible_service_ids": "Os serviços têm de ser do mesmo departamento."})
+        if current("starts_on") and current("ends_on") and current("ends_on") < current("starts_on"):
+            raise serializers.ValidationError({"ends_on": "A data final não pode ser anterior à inicial."})
+        return attrs
+
+
+class PromotionPreviewItemSerializer(serializers.Serializer):
+    service_id = serializers.UUIDField()
+    quantity = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+
+
+class PromotionPreviewSerializer(serializers.Serializer):
+    customer_id = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.filter(deleted_at__isnull=True), source="customer")
+    items = PromotionPreviewItemSerializer(many=True, allow_empty=True)
+
 
 class PromotionRedemptionSerializer(SyncableModelSerializer):
     promotion_name = serializers.CharField(source="promotion.name", read_only=True)

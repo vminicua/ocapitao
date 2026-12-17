@@ -2,7 +2,8 @@ import { useState } from 'react'
 
 import { CalculatorModal } from '../../components/modals/CalculatorModal'
 import { PaymentModal } from '../../components/modals/PaymentModal'
-import { ClientAutocomplete } from '../../components/shared/ClientAutocomplete'
+import { ClientField } from '../../components/shared/ClientField'
+import { AccountHistory } from '../../components/shared/AccountHistory'
 import { SplitMergeModal } from '../../components/modals/SplitMergeModal'
 import { accountLabel, formatCurrency, toNumber } from '../../lib/formatters'
 import { useSessionManager } from '../../lib/useSessionManager'
@@ -18,6 +19,8 @@ interface CarwashViewProps {
   employees: EmployeeRecord[]
   onTransactionComplete: (transaction: Transaction) => Promise<SaleRecord>
   canApplyDiscount: boolean
+  onCreateCustomer?: (name: string, phone: string) => Promise<Customer>
+  onMarkAsPaid: (saleId: string, method: string) => Promise<void>
 }
 
 const CARD_TONES = [
@@ -38,11 +41,12 @@ export function CarwashView({
   vehicles,
   employees,
   onTransactionComplete,
-  canApplyDiscount,
+  canApplyDiscount, onCreateCustomer, onMarkAsPaid,
 }: CarwashViewProps) {
   const sm = useSessionManager('carwash', accessToken)
   const [search, setSearch] = useState('')
   const [showCalc, setShowCalc] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [showPayment, setShowPayment] = useState(false)
   const [splitMode, setSplitMode] = useState<'split' | 'merge' | null>(null)
   const [editingLabel, setEditingLabel] = useState<string | null>(null)
@@ -159,6 +163,7 @@ export function CarwashView({
         </div>
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
           {activeSessionCount > 0 && <span className="chip">{activeSessionCount} viatura{activeSessionCount !== 1 ? 's' : ''} em serviço</span>}
+          <button type="button" className="ghost-button" onClick={() => setShowHistory(true)}>Histórico</button>
           <button type="button" className="ghost-button" onClick={() => setShowCalc(true)}>🧮 Calculadora</button>
           <button type="button" className="primary-button" style={{ background: '#1f9d6d' }} onClick={() => sm.addSession()}>+ Nova Viatura</button>
         </div>
@@ -303,7 +308,7 @@ export function CarwashView({
               {sm.active.items.length > 1 && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('split')}>Dividir</button>
               )}
-              {sm.sessions.length > 1 && (
+              {(sm.others.length > 0 || sm.sessions.some((item) => item.id !== sm.activeId && item.items.length > 0)) && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('merge')}>Juntar</button>
               )}
             </div>
@@ -325,12 +330,14 @@ export function CarwashView({
               onChange={(e) => sm.setMeta(sm.activeId, { vehiclePlate: e.target.value.toUpperCase() })}
               style={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 700 }}
             />
-            <ClientAutocomplete
-              value={sm.active.clientName ?? ''}
-              onChange={(name, customer) => sm.setMeta(sm.activeId, { clientName: name, customerId: customer?.id })}
+            <ClientField
+              key={sm.activeId}
+              session={sm.active}
               customers={customers}
-              placeholder="Nome do cliente (opcional)"
-              className="mt-4"
+              related={sm.related}
+              onChange={(meta) => sm.setMeta(sm.activeId, meta)}
+              onCreate={onCreateCustomer}
+              onMerge={(id) => sm.mergeSessions(sm.activeId, [id])}
             />
             <select className="touch-input" value={sm.active.responsibleId ?? ''} onChange={(e) => sm.setMeta(sm.activeId, { responsibleId: e.target.value || undefined })}>
               <option value="">Técnico responsável</option>
@@ -407,10 +414,22 @@ export function CarwashView({
         </aside>
       </div>
 
+      {showHistory && (
+        <AccountHistory
+          accessToken={accessToken}
+          department="carwash"
+          onOpen={(id) => { if (sm.sessions.some((item) => item.id === id)) { sm.setActiveId(id); setShowHistory(false) } }}
+          onMarkAsPaid={onMarkAsPaid}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+
       {showCalc && <CalculatorModal onClose={() => setShowCalc(false)} />}
 
       {showPayment && (
         <PaymentModal
+          accessToken={accessToken}
+          customerId={sm.active.customerId}
           label={getPaymentLabel()}
           source="carwash"
           items={sm.active.items}
@@ -426,10 +445,9 @@ export function CarwashView({
           mode={splitMode}
           active={sm.active}
           sessions={sm.sessions}
-          crossDeptSessions={splitMode === 'merge' ? sm.getOtherDeptSessions() : []}
+          others={sm.others}
           onSplit={(uids) => { sm.splitSession(sm.activeId, uids); setSplitMode(null) }}
-          onMerge={(ids) => { sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
-          onMergeCross={(dept, id) => { sm.crossDeptMerge(dept, id); setSplitMode(null) }}
+          onMerge={async (ids) => { await sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
           onClose={() => setSplitMode(null)}
         />
       )}

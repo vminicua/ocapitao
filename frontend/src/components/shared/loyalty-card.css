@@ -1,0 +1,96 @@
+.loyalty-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.75rem;
+  background: #101c3d;
+  color: #fff;
+  font-size: 0.88rem;
+}
+
+.loyalty-card > div {
+  display: grid;
+}
+
+.loyalty-card > div span {
+  opacity: 0.85;
+}
+
+.loyalty-card.is-free {
+  background: #ffcc00;
+  color: #08080a;
+}
+
+.loyalty-card__marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.loyalty-card__marks i {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.loyalty-card__marks i.is-done {
+  background: currentColor;
+}
+
+.dept-cart-meta .loyalty-card {
+  margin-top: 0.4rem;
+}
+
+.promotion-editor {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
+
+.promotion-editor + .promotion-editor {
+  margin-top: 1rem;
+}
+
+.promotion-services {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.2rem 1rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+}
+
+.promotion-services strong {
+  grid-column: 1 / -1;
+  padding-top: 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.promotion-services label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.promotion-services input {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.promotion-services span {
+  flex: 1;
+}
+
+.promotion-services small {
+  color: var(--muted);
+}

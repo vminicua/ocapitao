@@ -1,10 +1,14 @@
+from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
+from barbershop.models import Service
 from config.common.permissions import RoleBasedPermission
 from config.common.viewsets import SoftDeleteModelViewSet
 
+from .loyalty import card_statuses
 from .models import Customer, LoyaltyLedger, LoyaltyProgram, Promotion, PromotionRedemption
-from .serializers import CustomerSerializer, LoyaltyLedgerSerializer, LoyaltyProgramSerializer, PromotionRedemptionSerializer, PromotionSerializer
+from .serializers import CustomerSerializer, LoyaltyLedgerSerializer, LoyaltyProgramSerializer, PromotionPreviewSerializer, PromotionRedemptionSerializer, PromotionSerializer
 
 
 class CustomerViewSet(SoftDeleteModelViewSet):
@@ -32,7 +36,32 @@ class LoyaltyProgramViewSet(LoyaltyManageViewSet):
 class PromotionViewSet(LoyaltyManageViewSet):
     queryset = Promotion.objects.prefetch_related("eligible_services").all()
     serializer_class = PromotionSerializer
-    allowed_permissions = {"list": ["promotions.view", "promotions.manage"], "retrieve": ["promotions.view", "promotions.manage"], "create": ["promotions.manage"], "update": ["promotions.manage"], "partial_update": ["promotions.manage"], "destroy": ["promotions.manage"]}
+    allowed_permissions = {"list": ["loyalty.view", "promotions.view", "promotions.manage"], "retrieve": ["loyalty.view", "promotions.view", "promotions.manage"], "preview": ["pos.manage", "pos.view"], "create": ["promotions.manage"], "update": ["promotions.manage"], "partial_update": ["promotions.manage"], "destroy": ["promotions.manage"]}
+
+    @action(detail=False, methods=["post"])
+    def preview(self, request):
+        """Situação do cliente no cartão e desconto que a conta vai ter ao ser paga."""
+        serializer = PromotionPreviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        prices = dict(Service.objects.filter(pk__in=[item["service_id"] for item in data["items"]]).values_list("id", "price"))
+        lines = [(item["service_id"], prices.get(item["service_id"], 0), item["quantity"]) for item in data["items"]]
+        statuses = card_statuses(data["customer"], lines)
+        # As promoções não se acumulam: só a melhor dá desconto.
+        best = max(statuses, key=lambda status: status.discount, default=None)
+        return Response([
+            {
+                "id": str(status.promotion.id),
+                "name": status.promotion.name,
+                "paid": status.paid,
+                "threshold": status.promotion.threshold_count,
+                "free_used": status.free_used,
+                "free_limit": status.promotion.max_redemptions_per_period,
+                "free_units": status.free_units if status is best else 0,
+                "discount": str(status.discount if status is best else 0),
+            }
+            for status in statuses
+        ])
 
 
 class PromotionRedemptionViewSet(LoyaltyManageViewSet):

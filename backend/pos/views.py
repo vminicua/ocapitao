@@ -1,10 +1,11 @@
+from datetime import time, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -14,7 +15,9 @@ from config.common.permissions import RoleBasedPermission
 from config.common.viewsets import SoftDeleteModelViewSet
 
 from .models import CashMovement, CashSession, Commission, OperationalSession, Payment, Sale, SaleItem
+from .history import account_history
 from barbershop.models import Appointment
+from barbershop.scheduling import local_datetime
 from inventory.models import StockMovement
 from .serializers import (
     CashMovementSerializer,
@@ -52,7 +55,7 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
     queryset = OperationalSession.objects.select_related("created_by").all()
     serializer_class = OperationalSessionSerializer
     permission_classes = [IsAuthenticated, RoleBasedPermission]
-    allowed_permissions = {"list": ["pos.view", "pos.manage"], "retrieve": ["pos.view", "pos.manage"], "create": ["pos.manage"], "update": ["pos.manage"], "partial_update": ["pos.manage"], "destroy": ["pos.manage"], "snapshot": ["pos.manage"], "transition": ["pos.manage"]}
+    allowed_permissions = {"list": ["pos.view", "pos.manage"], "retrieve": ["pos.view", "pos.manage"], "create": ["pos.manage"], "update": ["pos.manage"], "partial_update": ["pos.manage"], "destroy": ["pos.manage"], "history": ["pos.view", "pos.manage"], "snapshot": ["pos.manage"], "absorb": ["pos.manage"], "transition": ["pos.manage"]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -65,6 +68,20 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
         elif status_value:
             queryset = queryset.filter(status=status_value)
         return queryset
+
+    @action(detail=False, methods=["get"])
+    def history(self, request):
+        department = request.query_params.get("department")
+        if department not in OperationalSession.Department.values:
+            raise ValidationError({"department": "Escolha um departamento válido."})
+        today = timezone.localdate()
+        start = serializers.DateField().run_validation(request.query_params.get("date_from") or today)
+        end = serializers.DateField().run_validation(request.query_params.get("date_to") or today)
+        if end < start:
+            raise ValidationError({"date_to": "A data final não pode ser anterior à inicial."})
+        return Response(account_history(
+            department, local_datetime(start, time.min), local_datetime(end + timedelta(days=1), time.min),
+        ))
 
     @action(detail=False, methods=["post"])
     def snapshot(self, request):
@@ -102,6 +119,48 @@ class OperationalSessionViewSet(SoftDeleteModelViewSet):
                 session.save(update_fields=["status", "updated_at"])
         queryset = self.get_queryset().filter(department=department, status__in=ACTIVE_SESSION_STATUSES)
         return Response(self.get_serializer(queryset, many=True).data)
+
+    @action(detail=True, methods=["post"])
+    def absorb(self, request, pk=None):
+        """Junta a esta conta outra conta aberta, do mesmo departamento ou de outro."""
+        source_id = serializers.UUIDField().run_validation((request.data or {}).get("source_id"))
+        with transaction.atomic():
+            # Bloqueadas sempre pela mesma ordem, para dois ecrãs não ficarem à espera um do outro.
+            accounts = {
+                account.pk: account
+                for account in OperationalSession.objects.select_for_update().filter(
+                    pk__in=[pk, source_id], status__in=ACTIVE_SESSION_STATUSES, deleted_at__isnull=True,
+                ).order_by("pk")
+            }
+            source = accounts.pop(source_id, None)
+            target = next(iter(accounts.values()), None)
+            if not source or not target:
+                raise ValidationError("Uma das contas já foi paga, fechada ou junta a outra.")
+            items = [dict(item) for item in target.items]
+            by_key = {item.get("product_id") or item.get("service_id") or item.get("label"): item for item in items}
+            for item in source.items:
+                key = item.get("product_id") or item.get("service_id") or item.get("label")
+                if key in by_key:
+                    by_key[key]["quantity"] += item["quantity"]
+                else:
+                    by_key[key] = {**item, "uid": f"{source.pk}-{item.get('uid', key)}"}
+                    items.append(by_key[key])
+            target.items = items
+            target.discount_amount += source.discount_amount
+            if not target.customer_id and source.customer_id:
+                target.customer = source.customer
+                target.client_name = source.client_name or source.customer.full_name
+            target.client_name = target.client_name or source.client_name
+            target.phone = target.phone or source.phone
+            target.vehicle_plate = target.vehicle_plate or source.vehicle_plate
+            for field in ("responsible_id", "vehicle_id", "appointment_id"):
+                if not getattr(target, field):
+                    setattr(target, field, getattr(source, field))
+            target.save()
+            source.status = OperationalSession.Status.CANCELLED
+            source.notes = f"Junta a {target.label} ({target.get_department_display()})"
+            source.save(update_fields=["status", "notes", "updated_at"])
+        return Response(self.get_serializer(target).data)
 
     @action(detail=True, methods=["post"])
     def transition(self, request, pk=None):
@@ -237,7 +296,7 @@ class SaleViewSet(SoftDeleteModelViewSet):
     }
 
     def get_queryset(self):
-        queryset = super().get_queryset().prefetch_related("items", "payments")
+        queryset = super().get_queryset().prefetch_related("items", "payments", "promotion_redemptions__promotion")
         status_value = self.request.query_params.get("status")
         department = self.request.query_params.get("department")
         if status_value:

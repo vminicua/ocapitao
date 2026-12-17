@@ -10,6 +10,12 @@
   justify-content: space-between;
 }
 
+.agenda-person {
+  width: auto;
+  min-height: 2.75rem;
+  padding: 0.4rem 0.8rem;
+}
+
 .agenda-date {
   width: auto;
   min-height: 2.75rem;

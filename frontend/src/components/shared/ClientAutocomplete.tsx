@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { searchCustomers } from '../../lib/customers'
 import type { Customer } from '../../types/models'
 
 interface ClientAutocompleteProps {
@@ -29,16 +30,7 @@ export function ClientAutocomplete({
     }
   }
 
-  const suggestions =
-    value.trim().length > 0
-      ? customers
-          .filter(
-            (c) =>
-              c.full_name.toLowerCase().includes(value.toLowerCase()) ||
-              c.phone.includes(value),
-          )
-          .slice(0, 8)
-      : []
+  const suggestions = searchCustomers(customers, value)
 
   return (
     <div className="client-autocomplete">

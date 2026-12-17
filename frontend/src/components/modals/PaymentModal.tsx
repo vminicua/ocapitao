@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { formatCurrency, toNumber } from '../../lib/formatters'
+import { usePromotions } from '../../lib/usePromotions'
 import type { PosCartItem, SaleRecord } from '../../types/models'
+import { LoyaltyCard } from '../shared/LoyaltyCard'
 
 const METHODS = ['Dinheiro', 'Cartão', 'M-Pesa', 'Transferência', 'Crédito', 'Outro']
 
@@ -18,6 +20,8 @@ const DEPT_LABEL: Record<string, string> = {
 }
 
 interface PaymentModalProps {
+  accessToken: string
+  customerId?: string
   label: string
   source: 'bar' | 'barbershop' | 'carwash'
   items: PosCartItem[]
@@ -30,6 +34,8 @@ interface PaymentModalProps {
 type Phase = 'input' | 'receipt'
 
 export function PaymentModal({
+  accessToken,
+  customerId,
   label: currentLabel,
   source,
   items: currentItems,
@@ -53,12 +59,20 @@ export function PaymentModal({
   const items = paid?.items ?? currentItems
 
   const subtotal = paid ? toNumber(paid.sale.subtotal) : items.reduce((s, i) => s + i.price * i.quantity, 0)
-  const discount = paid ? toNumber(paid.sale.discount_amount) : Math.min(Math.max(0, toNumber(discountStr)), subtotal)
-  const total = paid ? toNumber(paid.sale.total_amount) : subtotal - discount
+  const promotions = usePromotions(accessToken, customerId, currentItems)
+  const offers = paid?.sale.offers ?? []
+  const offer = paid ? offers.reduce((sum, item) => sum + toNumber(item.discount_amount), 0) : promotions.offer
+  const offerName = paid ? offers.map((item) => item.name).join(', ') : promotions.offerName
+  // `discount` é só o desconto manual; a oferta do cartão é aplicada pelo servidor.
+  const discount = paid
+    ? Math.max(0, toNumber(paid.sale.discount_amount) - offer)
+    : Math.min(Math.max(0, toNumber(discountStr)), subtotal)
+  const total = paid ? toNumber(paid.sale.total_amount) : Math.max(0, subtotal - discount - offer)
   const received = toNumber(receivedStr)
   const troco = method === 'Dinheiro' && received > 0 ? received - total : 0
   const trocoOk = method !== 'Dinheiro' || received <= 0 || received >= total
-  const isCredit = method === 'Crédito'
+  const isFree = total === 0 && offer > 0
+  const isCredit = method === 'Crédito' && !isFree
 
   const deptColor = DEPT_COLOR[source] ?? '#66758f'
   const autoPrint = localStorage.getItem('auto_print_receipt') === 'true'
@@ -133,6 +147,12 @@ export function PaymentModal({
               </div>
             ))}
             <div className="receipt-divider" />
+            {offer > 0 && (
+              <div className="receipt-item receipt-item--discount">
+                <span>{offerName}</span>
+                <span>−{formatCurrency(offer)}</span>
+              </div>
+            )}
             {discount > 0 && (
               <div className="receipt-item receipt-item--discount">
                 <span>Desconto</span>
@@ -145,9 +165,9 @@ export function PaymentModal({
             </div>
             <div className="receipt-item receipt-item--method">
               <span>Pagamento</span>
-              <span>{method}</span>
+              <span>{isFree ? 'Free' : method}</span>
             </div>
-            {method === 'Dinheiro' && received > 0 && (
+            {method === 'Dinheiro' && received > 0 && !isFree && (
               <>
                 <div className="receipt-item">
                   <span>Recebido</span>
@@ -226,6 +246,9 @@ export function PaymentModal({
           ))}
         </div>
 
+        {promotions.statuses.map((status) => <LoyaltyCard key={status.id} status={status} />)}
+        {promotions.failed && <p className="danger-text" role="alert">Não foi possível consultar o cartão do cliente. Se tiver cortes free, o desconto é aplicado ao pagar.</p>}
+
         {/* Discount */}
         <div className="pay-field">
           <label className="touch-label" htmlFor="pay-discount">Desconto (MT)</label>
@@ -248,6 +271,12 @@ export function PaymentModal({
             <span>Subtotal</span>
             <strong>{formatCurrency(subtotal)}</strong>
           </div>
+          {offer > 0 && (
+            <div>
+              <span>{offerName}</span>
+              <strong style={{ color: 'var(--success)' }}>−{formatCurrency(offer)}</strong>
+            </div>
+          )}
           {discount > 0 && (
             <div>
               <span>Desconto</span>

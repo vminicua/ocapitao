@@ -143,6 +143,7 @@ class SaleSerializer(SyncableModelSerializer):
     )
     customer_name = serializers.SerializerMethodField()
     items = serializers.SerializerMethodField()
+    offers = serializers.SerializerMethodField()
     payments = serializers.SerializerMethodField()
 
     class Meta:
@@ -181,8 +182,16 @@ class SaleSerializer(SyncableModelSerializer):
             "notes",
             "items",
             "payments",
+            "offers",
         ]
         read_only_fields = ["session", "customer", "vehicle", "appointment", "seller"]
+
+    def get_offers(self, obj):
+        return [
+            {"name": redemption.promotion.name, "free_units": redemption.free_units, "discount_amount": str(redemption.discount_amount)}
+            for redemption in obj.promotion_redemptions.all()
+            if redemption.reversed_at is None
+        ]
 
     def get_customer_name(self, obj):
         return obj.customer.full_name if obj.customer else obj.customer_name
@@ -289,6 +298,9 @@ class CompleteSaleSerializer(serializers.Serializer):
                     OperationalSession.Status.READY, OperationalSession.Status.AWAITING_PAYMENT,
                 ]
             ).first()
+            if not operational_session and OperationalSession.objects.filter(pk=operational_session_id).exists():
+                # Noutro ecrã já foi paga ou junta a outra conta: cobrar aqui seria cobrar duas vezes.
+                raise serializers.ValidationError({"operational_session_id": "Esta conta já foi paga, fechada ou junta a outra."})
         selected_responsible = Employee.objects.filter(pk=responsible_employee_id, is_active_employee=True).first() if responsible_employee_id else None
         seller = selected_responsible or (operational_session.responsible if operational_session and operational_session.responsible else getattr(request.user, "employee_profile", None))
         if operational_session:
@@ -356,12 +368,13 @@ class CompleteSaleSerializer(serializers.Serializer):
             raise serializers.ValidationError({"discount_amount": "O desconto não pode superar o subtotal."})
 
         from customers.loyalty import accrue_points, best_promotion_for_sale, record_promotion
-        promotion, promotion_discount = best_promotion_for_sale(sale)
-        discount = min(subtotal, discount + promotion_discount)
+        promotion = best_promotion_for_sale(sale)
+        discount = min(subtotal, discount + (promotion.discount if promotion else 0))
         sale.discount_amount = discount
 
         total = subtotal - discount
-        is_credit = payment_method == "Crédito"
+        # Uma conta toda oferecida fica logo paga: não há dívida nem dinheiro a registar.
+        is_credit = payment_method == "Crédito" and total > 0
         paid = Decimal("0") if is_credit else total
         sale.subtotal = subtotal
         sale.total_amount = total
@@ -395,7 +408,7 @@ class CompleteSaleSerializer(serializers.Serializer):
                 amount=(sale.total_amount * commission_rate / Decimal("100")).quantize(Decimal("0.01")),
             )
 
-        if not is_credit:
+        if paid > 0:
             method = PAYMENT_METHOD_ALIASES.get(payment_method, payment_method)
             Payment.objects.create(
                 sale=sale,
@@ -404,7 +417,7 @@ class CompleteSaleSerializer(serializers.Serializer):
                 paid_at=timezone.now(),
                 reference=payment_reference,
             )
-        record_promotion(sale, promotion, promotion_discount)
+        record_promotion(sale, promotion)
         accrue_points(sale)
 
         if operational_session:

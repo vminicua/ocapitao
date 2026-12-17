@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -6,7 +7,8 @@ from rest_framework.test import APITestCase
 
 from accounts.models import Employee, Permission, Role, User
 from bar.models import Product, ProductCategory
-from barbershop.models import Service
+from barbershop.models import Appointment, Service
+from customers.loyalty import ensure_vip_card
 from customers.models import Customer, LoyaltyLedger, LoyaltyProgram, Promotion, PromotionRedemption
 from inventory.models import StockMovement
 
@@ -288,3 +290,143 @@ class CompleteSaleTests(APITestCase):
         config = Settings.objects.create(business_name="Loja")
         self.assertEqual(self.client.get("/api/settings/").status_code, 200)
         self.assertEqual(self.client.patch(f"/api/settings/{config.id}/", {"business_name": "X"}, format="json").status_code, 403)
+
+
+class VipCardTests(APITestCase):
+    """Cartão VIP: 3 cortes pagos no mês e os restantes desse mês free."""
+
+    def setUp(self):
+        self.user = User.objects.create_superuser(email="vip@test.local", password="1122")
+        self.client.force_authenticate(self.user)
+        self.customer = Customer.objects.create(full_name="Cliente VIP", phone="841234567")
+        self.cut, self.punk, self.fade = (
+            Service.objects.create(department="barbershop", category="Cortes", name=name, price=price)
+            for name, price in (("Corte normal", 150), ("Punk", 150), ("Fade, low, mid ou taper", 200))
+        )
+        self.card = ensure_vip_card()
+        self.client.post("/api/cash-sessions/open/", {"opening_amount": "0"}, format="json")
+
+    def sell(self, *services, method="Dinheiro", customer=True):
+        response = self.client.post("/api/sales/complete/", {
+            "department": "barbershop", "customer_id": str(self.customer.id) if customer else None, "payment_method": method,
+            "items": [{"service_id": str(service.id), "quantity": "1"} for service in services],
+        }, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        return response.data
+
+    def preview(self, *services):
+        response = self.client.post("/api/promotions/preview/", {
+            "customer_id": str(self.customer.id),
+            "items": [{"service_id": str(service.id), "quantity": "1"} for service in services],
+        }, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data[0]
+
+    def test_default_card_covers_only_the_basic_cuts(self):
+        self.assertEqual(self.card.threshold_count, 3)
+        self.assertEqual({service.name for service in self.card.eligible_services.all()}, {"Corte normal", "Punk"})
+        self.card.deleted_at = timezone.now()
+        self.card.save()
+        self.assertIsNone(ensure_vip_card())
+
+    def test_three_paid_then_free_for_the_rest_of_the_month(self):
+        totals = [self.sell(service)["total_amount"] for service in (self.cut, self.punk, self.cut)]
+        self.assertEqual(totals, ["150.00"] * 3)
+        self.assertEqual(self.preview(self.cut)["discount"], "150.00")
+        for _ in range(4):
+            sale = self.sell(self.cut)
+            self.assertEqual(sale["total_amount"], "0.00")
+            self.assertEqual(sale["offers"][0]["free_units"], 1)
+        self.assertEqual(self.sell(self.fade)["total_amount"], "200.00")
+        status_now = self.preview()
+        self.assertEqual((status_now["paid"], status_now["free_used"]), (3, 4))
+
+    def test_one_sale_can_hold_the_last_paid_cut_and_a_free_one(self):
+        self.sell(self.cut, self.cut)
+        sale = self.sell(self.cut, self.punk)
+        self.assertEqual((sale["subtotal"], sale["total_amount"]), ("300.00", "150.00"))
+        self.assertEqual(self.preview()["paid"], 3)
+
+    def test_unpaid_credit_does_not_count_and_free_cut_is_not_a_debt(self):
+        self.sell(self.cut, self.cut)
+        debt = self.sell(self.cut, method="Crédito")
+        self.assertEqual(self.preview(self.cut)["discount"], "0.00")
+        self.client.post(f"/api/sales/{debt['id']}/receive-payment/", {"method": "cash"}, format="json")
+        self.assertEqual(self.preview(self.cut)["discount"], "150.00")
+        self.assertEqual(self.sell(self.cut, method="Crédito")["payment_status"], "paid")
+
+    def test_count_restarts_next_month_and_without_customer_nothing_is_free(self):
+        for _ in range(3):
+            self.sell(self.cut)
+        self.assertEqual(self.sell(self.cut, customer=False)["total_amount"], "150.00")
+        first_of_month = timezone.localtime().replace(day=1, hour=0, minute=0)
+        Sale.objects.update(receipt_issued_at=first_of_month - timedelta(minutes=1))
+        self.assertEqual(self.preview()["paid"], 0)
+        self.assertEqual(self.sell(self.cut)["total_amount"], "150.00")
+
+    def test_card_is_configurable(self):
+        response = self.client.patch(f"/api/promotions/{self.card.id}/", {
+            "threshold_count": 1, "max_redemptions_per_period": 1, "eligible_service_ids": [str(self.fade.id)],
+        }, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([self.sell(self.fade)["total_amount"] for _ in range(3)], ["200.00", "0.00", "200.00"])
+        for payload in ({"threshold_count": 0}, {"eligible_service_ids": []}):
+            self.assertEqual(self.client.patch(f"/api/promotions/{self.card.id}/", payload, format="json").status_code, 400)
+
+    def test_cancelling_a_free_sale_returns_the_offer(self):
+        for _ in range(3):
+            self.sell(self.cut)
+        sale = self.sell(self.cut)
+        self.client.post(f"/api/sales/{sale['id']}/cancel/", {}, format="json")
+        self.assertEqual(self.preview()["free_used"], 0)
+
+    def open_account(self, department, label, items, **extra):
+        return OperationalSession.objects.create(department=department, label=label, items=items, **extra)
+
+    def test_bar_account_absorbs_the_chair_and_the_cut_still_counts(self):
+        appointment = Appointment.objects.create(
+            customer=self.customer, department="barbershop", service=self.cut, scheduled_for=timezone.now(), status="in_progress", price=150,
+            employee=Employee.objects.create(user=self.user, department="barbershop", title="Barbeiro", hire_date="2026-01-01"),
+        )
+        cut = {"uid": "a", "service_id": str(self.cut.id), "label": "Corte normal", "price": 150, "quantity": 1}
+        drink = {"uid": "b", "product_id": "x", "label": "Refrigerante", "price": 120, "quantity": 1}
+        chair = self.open_account("barbershop", "Cadeira 1", [cut, drink], customer=self.customer, appointment=appointment, discount_amount=10)
+        table = self.open_account("bar", "Mesa 1", [drink], client_name="Paulo")
+        url = f"/api/operational-sessions/{table.id}/absorb/"
+        response = self.client.post(url, {"source_id": str(chair.id)}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([(item["label"], item["quantity"]) for item in response.data["items"]], [("Refrigerante", 2), ("Corte normal", 1)])
+        self.assertEqual(response.data["discount_amount"], "10.00")
+        self.assertEqual(response.data["client_name"], "Cliente VIP")
+        chair.refresh_from_db()
+        self.assertEqual(chair.status, OperationalSession.Status.CANCELLED)
+        self.assertEqual(self.client.post(url, {"source_id": str(chair.id)}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {"source_id": str(table.id)}, format="json").status_code, 400)
+
+        def pay(account, department):
+            return self.client.post("/api/sales/complete/", {
+                "department": department, "operational_session_id": str(account.id), "payment_method": "Dinheiro",
+                "items": [{"service_id": str(self.cut.id), "quantity": "1"}],
+            }, format="json")
+
+        self.assertEqual(pay(chair, "barbershop").status_code, 400)
+        sale = pay(table, "bar")
+        self.assertEqual(sale.status_code, 201)
+        self.assertEqual(pay(table, "bar").status_code, 400)
+        appointment.refresh_from_db()
+        self.assertEqual(appointment.status, "completed")
+        self.assertEqual(self.preview()["paid"], 1)
+
+        def states(department, **params):
+            result = self.client.get("/api/operational-sessions/history/", {"department": department, **params})
+            self.assertEqual(result.status_code, status.HTTP_200_OK, result.data)
+            return sorted(entry["state"] for entry in result.data["results"])
+
+        self.assertEqual(states("barbershop"), ["merged", "paid"])
+        self.assertEqual(states("bar"), ["paid"])
+        self.open_account("bar", "Mesa 2", [drink])
+        self.client.post(f"/api/sales/{sale.data['id']}/cancel/", {}, format="json")
+        self.assertEqual(states("bar"), ["cancelled", "open"])
+        self.assertEqual(states("bar", date_from="2020-01-01", date_to="2020-01-31"), ["open"])
+        bad = self.client.get("/api/operational-sessions/history/", {"department": "bar", "date_from": "x"})
+        self.assertEqual(bad.status_code, 400)

@@ -86,9 +86,10 @@ def slot_problem(employee, start: datetime, end: datetime, *, exclude_id=None, o
 
 
 def bookable_employees(department: str):
+    """Quem recebe marcações. O caixa pode estar no departamento, mas não atende."""
     employees = Employee.objects.filter(
         is_active_employee=True, deleted_at__isnull=True, user__is_active=True
-    ).select_related("user")
+    ).exclude(user__role__code="cashier").select_related("user")
     team = employees.filter(department=department)
     return list(team if team.exists() else employees.filter(department=Employee.Department.MANAGEMENT))
 

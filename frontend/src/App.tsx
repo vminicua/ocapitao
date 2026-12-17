@@ -16,6 +16,7 @@ import { SettingsView } from './features/settings/SettingsView'
 import { CustomersView } from './features/customers/CustomersView'
 import { StockView } from './features/stock/StockView'
 import { showErrorAlert, showSuccessToast, showWarningToast } from './lib/alerts'
+import { samePhone } from './lib/customers'
 import { errorMessage } from './lib/formatters'
 import { focusSession } from './lib/useSessionManager'
 import {
@@ -659,6 +660,21 @@ function App() {
     void showSuccessToast('Caixa fechado com sucesso.')
   }
 
+  /** Grava o cliente escrito no balcão. Se o número já existir (outro computador), usa essa ficha. */
+  async function handleRegisterCustomer(name: string, phone: string) {
+    return runWithReload(async (accessToken) => {
+      try {
+        const created = await createCustomer(accessToken, { full_name: name, phone, active: true })
+        void showSuccessToast(`${created.full_name} gravado como cliente.`)
+        return created
+      } catch (error) {
+        const existing = (await getCustomers(accessToken)).find((item) => samePhone(item.phone, phone))
+        if (!existing) throw error
+        return existing
+      }
+    })
+  }
+
   async function handleCancelTransaction(id: string) {
     await runWithReload((accessToken) => cancelSale(accessToken, id))
     void showSuccessToast('Transação cancelada.')
@@ -715,6 +731,8 @@ function App() {
             products={appData.products.filter((product) => product.department === 'barbershop')}
             services={appData.services}
             onTransactionComplete={handleTransactionComplete}
+            onCreateCustomer={canManageCustomers ? handleRegisterCustomer : undefined}
+            onMarkAsPaid={handleMarkAsPaid}
           />
         )
       case 'bar':
@@ -726,6 +744,8 @@ function App() {
             customers={appData.customers}
             employees={appData.employees}
             onTransactionComplete={handleTransactionComplete}
+            onCreateCustomer={canManageCustomers ? handleRegisterCustomer : undefined}
+            onMarkAsPaid={handleMarkAsPaid}
           />
         )
       case 'carwash':
@@ -740,6 +760,8 @@ function App() {
             vehicles={appData.vehicles}
             employees={appData.employees}
             onTransactionComplete={handleTransactionComplete}
+            onCreateCustomer={canManageCustomers ? handleRegisterCustomer : undefined}
+            onMarkAsPaid={handleMarkAsPaid}
           />
         )
       case 'caixa':

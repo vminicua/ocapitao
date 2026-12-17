@@ -160,3 +160,12 @@ class UserPermissionTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(self.manager_role.permissions.filter(pk=extra.pk).exists())
+
+    def test_seed_accepts_an_administrator_with_another_email(self):
+        with override_settings(INITIAL_ADMIN_PIN="4821"):
+            call_command("seed_initial_data", verbosity=0)
+        User.objects.filter(is_superuser=True).update(email="dono@example.com")
+        total = User.objects.count()
+        with override_settings(INITIAL_ADMIN_PIN=""):
+            call_command("seed_initial_data", verbosity=0)
+        self.assertEqual(User.objects.count(), total)

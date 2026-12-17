@@ -52,7 +52,8 @@ export function employeeName(employee: EmployeeRecord): string {
 
 /** Quem atende no departamento; sem equipa definida, aparece a gestão. */
 export function teamOf(employees: EmployeeRecord[], department: Department): EmployeeRecord[] {
-  const active = employees.filter((item) => item.is_active_employee)
+  // O caixa pode estar no departamento, mas não atende clientes.
+  const active = employees.filter((item) => item.is_active_employee && item.user.role?.code !== 'cashier')
   const team = active.filter((item) => item.department === department)
   return team.length > 0 ? team : active.filter((item) => item.department === 'management')
 }

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import type { PosCartItem } from '../types/models'
+import type { OperationalSessionRecord, PosCartItem } from '../types/models'
 import { showWarningToast } from './alerts'
-import { getOperationalSessions, saveOperationalSessions } from './api'
+import { absorbOperationalSession, getOperationalSessions, saveOperationalSessions } from './api'
+import { plainText, samePhone } from './customers'
 
 export interface Session {
   id: string
@@ -78,15 +79,45 @@ export function focusSession(dept: DeptKind, sessionId: string) {
 /** Envios em curso: quem abrir o módulo a seguir espera por eles antes de ler o servidor. */
 const savesInFlight = new Map<DeptKind, Promise<unknown>>()
 
-function mergeItems(target: PosCartItem[], incoming: PosCartItem[], prefix: string): PosCartItem[] {
-  const merged = [...target]
-  for (const item of incoming) {
-    const key = item.product_id ?? item.service_id ?? item.label
-    const index = merged.findIndex((entry) => (entry.product_id ?? entry.service_id ?? entry.label) === key)
-    if (index >= 0) merged[index] = { ...merged[index], quantity: merged[index].quantity + item.quantity }
-    else merged.push({ ...item, uid: `${prefix}-${item.uid}-${Date.now()}` })
+/** Conta aberta noutro departamento, lida do servidor: pode ter sido aberta noutro computador. */
+export interface OpenAccount {
+  id: string
+  dept: DeptKind
+  label: string
+  clientName: string
+  customerId?: string
+  phone: string
+  vehiclePlate: string
+  itemCount: number
+  total: number
+}
+
+const OTHERS_REFRESH_MS = 15000
+
+function fromRecord(record: OperationalSessionRecord): Session {
+  return {
+    id: record.id,
+    label: record.label,
+    clientName: record.client_name || undefined,
+    customerId: record.customer || undefined,
+    vehicleId: record.vehicle || undefined,
+    responsibleId: record.responsible || undefined,
+    status: record.status === 'completed' || record.status === 'cancelled' ? 'open' : record.status,
+    phone: record.phone || undefined,
+    vehiclePlate: record.vehicle_plate || undefined,
+    items: record.items ?? [],
+    discount: Number(record.discount_amount),
+    created_at: new Date(record.created_at).getTime(),
   }
-  return merged
+}
+
+function sessionTotal(s: Session) {
+  const sub = s.items.reduce((t, i) => t + i.price * i.quantity, 0)
+  return Math.max(0, sub - s.discount)
+}
+
+function sessionSubtotal(s: Session) {
+  return s.items.reduce((t, i) => t + i.price * i.quantity, 0)
 }
 
 export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
@@ -101,6 +132,9 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   const closedIds = useRef(new Set<string>())
   const pendingSave = useRef<(() => void) | null>(null)
   const warned = useRef(false)
+  const pushRef = useRef<() => void>(() => undefined)
+  const [others, setOthers] = useState<OpenAccount[]>([])
+  const [othersRevision, setOthersRevision] = useState(0)
 
   useEffect(() => {
     if (!accessToken) return
@@ -110,20 +144,7 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
       .then((records) => {
         if (cancelled) return
         if (records.length > 0) {
-          const restored: Session[] = records.map((record) => ({
-            id: record.id,
-            label: record.label,
-            clientName: record.client_name || undefined,
-            customerId: record.customer || undefined,
-            vehicleId: record.vehicle || undefined,
-            responsibleId: record.responsible || undefined,
-            status: record.status === 'completed' || record.status === 'cancelled' ? 'open' : record.status,
-            phone: record.phone || undefined,
-            vehiclePlate: record.vehicle_plate || undefined,
-            items: record.items ?? [],
-            discount: Number(record.discount_amount),
-            created_at: new Date(record.created_at).getTime(),
-          }))
+          const restored = records.map(fromRecord)
           setSessions(restored)
           const restoredIds = new Set(restored.map((session) => session.id))
           knownIds.current = restoredIds
@@ -133,10 +154,21 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
           counterRef.current = extractMaxN(restored, LABELS[dept])
         }
         hydrated.current = true
+        // Sem contas no servidor, as que ficaram neste ecrã são confirmadas: podem já ter sido pagas.
+        if (records.length === 0) pushRef.current()
       })
       .catch(() => { hydrated.current = true })
     return () => { cancelled = true }
   }, [accessToken, dept])
+
+  /** Contas que o servidor já dá como fechadas: foram pagas ou juntas noutro ecrã. */
+  const dropSessions = useEffectEvent((gone: Session[]) => {
+    const here = gone.filter((session) => sessionsRef.current.some((item) => item.id === session.id))
+    if (here.length === 0) return
+    here.forEach((session) => closeSession(session.id))
+    const withItems = here.filter((session) => session.items.length > 0).map((session) => session.label)
+    if (withItems.length > 0) void showWarningToast(`${withItems.join(', ')}: conta já paga ou junta noutro ecrã.`)
+  })
 
   // Persist on every change
   useEffect(() => {
@@ -145,7 +177,7 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
     const ids = new Set(sessions.map((session) => session.id))
     for (const id of knownIds.current) if (!ids.has(id)) closedIds.current.add(id)
     knownIds.current = ids
-    if (!accessToken || !hydrated.current) return
+    if (!accessToken) return
     const push = () => {
       pendingSave.current = null
       const closing = [...closedIds.current]
@@ -164,7 +196,10 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
           discount_amount: session.discount,
           status: session.status ?? 'open',
         })), closing))
-        .then(() => {
+        .then((records) => {
+          const active = new Set(records.map((record) => record.id))
+          const gone = sessions.filter((session) => !active.has(session.id))
+          if (gone.length > 0) dropSessions(gone)
           closing.forEach((id) => closedIds.current.delete(id))
           warned.current = false
         })
@@ -177,6 +212,8 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
         })
       savesInFlight.set(dept, current)
     }
+    pushRef.current = push
+    if (!hydrated.current) return
     pendingSave.current = push
     const timer = window.setTimeout(push, 400)
     return () => window.clearTimeout(timer)
@@ -185,16 +222,36 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   // Ao sair do módulo, a última alteração não pode ficar por enviar.
   useEffect(() => () => pendingSave.current?.(), [])
 
+  // Contas abertas nos outros departamentos, para juntar sem sair daqui.
+  useEffect(() => {
+    if (!accessToken) return
+    let cancelled = false
+    const refresh = () => {
+      const departments = (Object.keys(LABELS) as DeptKind[]).filter((item) => item !== dept)
+      void Promise.all(departments.map(async (item) => {
+        await savesInFlight.get(item)
+        return getOperationalSessions(accessToken, item)
+      })).then((groups) => {
+        if (cancelled) return
+        setOthers(groups.flat().filter((record) => record.items.length > 0).map((record) => ({
+          id: record.id,
+          dept: record.department,
+          label: record.label,
+          clientName: record.client_name ?? '',
+          customerId: record.customer || undefined,
+          phone: record.phone ?? '',
+          vehiclePlate: record.vehicle_plate ?? '',
+          itemCount: record.items.length,
+          total: sessionTotal(fromRecord(record)),
+        })))
+      }).catch(() => undefined)
+    }
+    refresh()
+    const timer = window.setInterval(refresh, OTHERS_REFRESH_MS)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [accessToken, dept, othersRevision])
+
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0]
-
-  function sessionTotal(s: Session) {
-    const sub = s.items.reduce((t, i) => t + i.price * i.quantity, 0)
-    return Math.max(0, sub - s.discount)
-  }
-
-  function sessionSubtotal(s: Session) {
-    return s.items.reduce((t, i) => t + i.price * i.quantity, 0)
-  }
 
   function addSession(extra?: Partial<Omit<Session, 'id' | 'created_at' | 'items' | 'discount'>>) {
     const n = counterRef.current++
@@ -212,6 +269,7 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
   }
 
   function closeSession(id: string) {
+    if (!sessionsRef.current.some((session) => session.id === id)) return
     let next = sessionsRef.current.filter((session) => session.id !== id)
     if (next.length === 0) {
       next = [{ id: gid(dept), label: `${LABELS[dept]} 1`, items: [], discount: 0, created_at: Date.now() }]
@@ -295,56 +353,30 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
     setActiveId(newId)
   }
 
-  function mergeSessions(targetId: string, sourceIds: string[]) {
-    if (sourceIds.length === 0) return
-    setSessions((prev) => {
-      const incoming = prev.filter((session) => sourceIds.includes(session.id)).flatMap((session) => session.items)
-      return prev
-        .filter((session) => !sourceIds.includes(session.id))
-        .map((session) => (session.id === targetId ? { ...session, items: mergeItems(session.items, incoming, 'mg') } : session))
-    })
+  /** Junta outras contas, deste ou de outro departamento, à conta indicada. É o servidor que as soma e fecha. */
+  async function mergeSessions(targetId: string, sourceIds: string[]) {
+    if (!accessToken) throw new Error('Sessão expirada.')
+    pushRef.current()
+    await savesInFlight.get(dept)
+    for (const sourceId of sourceIds) {
+      const merged = fromRecord(await absorbOperationalSession(accessToken, targetId, sourceId))
+      const next = sessionsRef.current
+        .filter((session) => session.id !== sourceId)
+        .map((session) => (session.id === targetId ? { ...merged, created_at: session.created_at } : session))
+      sessionsRef.current = next
+      setSessions(next)
+      setOthers((prev) => prev.filter((account) => account.id !== sourceId))
+    }
     setActiveId(targetId)
+    setOthersRevision((current) => current + 1)
   }
 
-  /** Pull items from a session in another department into the current active session. */
-  function crossDeptMerge(sourceDept: DeptKind, sourceSessionId: string) {
-    const stored = load(sourceDept)
-    const source = stored.sessions.find((session) => session.id === sourceSessionId)
-    if (!source || source.items.length === 0) return
-    setSessions((prev) => prev.map((session) =>
-      session.id === activeId ? { ...session, items: mergeItems(session.items, source.items, 'xd') } : session))
-
-    const remaining = stored.sessions.filter((session) => session.id !== sourceSessionId)
-    if (remaining.length === 0) {
-      remaining.push({ id: gid(sourceDept), label: `${LABELS[sourceDept]} 1`, items: [], discount: 0, created_at: Date.now() })
-    }
-    save(sourceDept, {
-      sessions: remaining,
-      activeId: stored.activeId === sourceSessionId ? remaining[0].id : stored.activeId,
-    })
-    if (accessToken) {
-      // Sem isto, a conta de origem voltaria a aparecer e seria cobrada duas vezes.
-      void saveOperationalSessions(accessToken, sourceDept, [], [sourceSessionId]).catch(() =>
-        showWarningToast('Confirme a conta de origem: pode ainda estar aberta no outro departamento.'))
-    }
-  }
-
-  /** Read sessions with items from other departments (snapshot from localStorage). */
-  function getOtherDeptSessions(): Array<{ dept: DeptKind; label: string; session: Session }> {
-    const others = (['bar', 'barbershop', 'carwash'] as DeptKind[]).filter((d) => d !== dept)
-    const result: Array<{ dept: DeptKind; label: string; session: Session }> = []
-    for (const d of others) {
-      try {
-        const raw = localStorage.getItem(`dept-sessions-${d}`)
-        if (!raw) continue
-        const stored = JSON.parse(raw) as StoredData
-        for (const s of stored.sessions) {
-          if (s.items.length > 0) result.push({ dept: d, label: LABELS[d], session: s })
-        }
-      } catch {}
-    }
-    return result
-  }
+  // Mesmo cliente gravado ou, sem ficha, o mesmo telefone ou o mesmo nome.
+  const related = others.filter((account) => {
+    if (active.customerId && account.customerId) return active.customerId === account.customerId
+    const name = plainText(active.clientName ?? '')
+    return samePhone(active.phone, account.phone) || (name.length > 1 && name === plainText(account.clientName))
+  })
 
   return {
     sessions,
@@ -361,8 +393,8 @@ export function useSessionManager(dept: DeptKind, accessToken?: string | null) {
     removeItem,
     splitSession,
     mergeSessions,
-    crossDeptMerge,
-    getOtherDeptSessions,
+    others,
+    related,
     sessionTotal,
     sessionSubtotal,
   }

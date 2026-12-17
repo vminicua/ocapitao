@@ -333,6 +333,33 @@ export interface Transaction {
   note?: string
 }
 
+export interface Promotion {
+  id: string
+  name: string
+  description: string
+  department: 'bar' | 'barbershop' | 'carwash'
+  eligible_services: Array<{ id: string; name: string }>
+  threshold_count: number
+  max_redemptions_per_period: number
+  reward_type: 'free_eligible_services' | 'percentage' | 'fixed'
+  reward_value: number | string
+  starts_on: string | null
+  ends_on: string | null
+  active: boolean
+}
+
+/** Situação do cliente numa promoção e desconto que a conta atual vai ter. */
+export interface PromotionStatus {
+  id: string
+  name: string
+  paid: number
+  threshold: number
+  free_used: number
+  free_limit: number
+  free_units: number
+  discount: string
+}
+
 export interface SaleRecord {
   id: string
   department: 'bar' | 'barbershop' | 'carwash'
@@ -346,6 +373,7 @@ export interface SaleRecord {
   balance_due: number | string
   payment_status: 'pending' | 'partial' | 'paid'
   status: 'draft' | 'completed' | 'cancelled'
+  offers?: Array<{ name: string; free_units: number; discount_amount: string }>
   receipt_number?: string
   notes?: string
   created_at: string
@@ -374,7 +402,7 @@ export interface EmployeeRecord {
   title?: string
   commission_rate: number | string
   is_active_employee: boolean
-  user: { id: number; display_name?: string; first_name: string; last_name: string; email: string }
+  user: { id: number; display_name?: string; first_name: string; last_name: string; email: string; role?: { code: string } | null }
 }
 
 export interface CashSessionRecord {
@@ -471,6 +499,25 @@ export interface OperationalSessionRecord {
   discount_amount: number | string
   status: 'open' | 'completed' | 'cancelled'
   created_at: string
+}
+
+export interface AccountHistoryEntry {
+  id: string
+  state: 'open' | 'paid' | 'debt' | 'cancelled' | 'merged'
+  department: 'bar' | 'barbershop' | 'carwash'
+  label: string
+  customer: string
+  phone: string
+  responsible: string
+  at: string
+  receipt_number: string
+  items: Array<{ label: string; quantity: string; total: string }>
+  payments: Array<{ method: string; amount: string; paid_at: string }>
+  subtotal: string
+  discount: string
+  total: string
+  balance_due: string
+  notes: string
 }
 
 export interface StockMovement {

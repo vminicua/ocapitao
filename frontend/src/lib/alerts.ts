@@ -47,7 +47,7 @@ export async function showCloudConnectDialog(
 ): Promise<boolean> {
   const result = await Swal.fire({
     title: 'Ligar à Cloud',
-    html: '<p style="margin-bottom:8px;text-align:left">Introduza a password do servidor para abrir o túnel SSH e ligar ao MySQL remoto.</p>',
+    html: '<p style="margin-bottom:8px;text-align:left">Escreva a password SSH do alojamento (a do cPanel). Não é a do MySQL. Só é pedida uma vez: fica guardada no Cofre de Credenciais do Windows e a app passa a ligar sozinha.</p>',
     input: 'password',
     inputPlaceholder: 'Password SSH',
     showCancelButton: true,

@@ -276,3 +276,15 @@ class OfficialMenuTests(APITestCase):
         self.assertEqual((cut.price, cut.duration_minutes), (150, 25))
         self.assertEqual((old.active, wash.active), (False, True))
         self.assertEqual(Service.objects.filter(department="barbershop", active=True).count(), len(OFFICIAL_MENU))
+
+
+class BookableTeamTests(APITestCase):
+    def test_cashier_is_not_bookable_even_inside_the_barbershop(self):
+        from accounts.models import Role
+        from .scheduling import bookable_employees
+
+        for code in ("barber", "cashier"):
+            role = Role.objects.create(code=code, name=code)
+            user = User.objects.create_user(email=f"{code}@team.local", password="1122", role=role)
+            Employee.objects.create(user=user, department="barbershop", title="Operador", hire_date="2026-01-01")
+        self.assertEqual([item.user.email for item in bookable_employees("barbershop")], ["barber@team.local"])

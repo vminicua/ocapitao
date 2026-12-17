@@ -4,7 +4,7 @@ import { getAvailability } from '../../lib/api'
 import { errorMessage, formatCurrency, toDateInput, toNumber } from '../../lib/formatters'
 import type { AppSettings, Appointment, Availability, Customer, EmployeeRecord, Service } from '../../types/models'
 import {
-  DEPARTMENT_LABEL, STATUS_LABEL, dayLabel, isDropped, isOpen, mondayOf, shiftDay, teamOf, timeLabel, type Department,
+  DEPARTMENT_LABEL, STATUS_LABEL, dayLabel, employeeName, isDropped, isOpen, mondayOf, shiftDay, teamOf, timeLabel, type Department,
 } from './agenda'
 import { AppointmentDetails } from './AppointmentDetails'
 import { AppointmentForm, type Draft } from './AppointmentForm'
@@ -40,6 +40,7 @@ export function AgendaView(props: Props) {
   const [view, setView] = useState<View>('day')
   const [day, setDay] = useState(() => toDateInput())
   const [query, setQuery] = useState('')
+  const [chosenPerson, setPerson] = useState('')
   const [status, setStatus] = useState('all')
   const [selectedId, setSelectedId] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -56,22 +57,28 @@ export function AgendaView(props: Props) {
     return () => { cancelled = true }
   }, [accessToken, day, department, revision])
 
+  // Quem já não está na equipa continua no filtro enquanto tiver marcações.
+  const people = employees.filter((employee) => teamOf(employees, department).includes(employee)
+    || appointments.some((item) => item.department === department && item.employee_id === employee.id))
+  const person = people.some((employee) => employee.id === chosenPerson) ? chosenPerson : ''
+
   const byDay = useMemo(() => {
     const result = new Map<string, Appointment[]>()
     for (const item of appointments) {
-      if (item.department !== department) continue
+      if (item.department !== department || (person && item.employee_id !== person)) continue
       const key = toDateInput(new Date(item.scheduled_for))
       result.set(key, [...(result.get(key) ?? []), item])
     }
     for (const items of result.values()) items.sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for))
     return result
-  }, [appointments, department])
+  }, [appointments, department, person])
 
   const today = byDay.get(day) ?? []
   const visible = today.filter((item) => !isDropped(item))
   const dropped = today.filter(isDropped)
   const team = teamOf(employees, department)
-  const columns = employees.filter((employee) => team.includes(employee) || visible.some((item) => item.employee_id === employee.id))
+  const columns = employees.filter((employee) => (!person || employee.id === person)
+    && (team.includes(employee) || employee.id === person || visible.some((item) => item.employee_id === employee.id)))
   const selected = appointments.find((item) => item.id === selectedId)
   const week = Array.from({ length: 7 }, (_, index) => shiftDay(mondayOf(day), index))
 
@@ -110,8 +117,8 @@ export function AgendaView(props: Props) {
         {canManage && (
           <div className="toolbar-actions agenda-actions">
             <button type="button" className="ghost-button" onClick={() => setShowBlocks(true)}>Folgas e pausas</button>
-            {settings.allow_walk_in && <button type="button" className="ghost-button" onClick={() => setDraft({ department, day: toDateInput(), walkIn: true })}>Chegou agora</button>}
-            <button type="button" className="primary-button" onClick={() => setDraft({ department, day: day < toDateInput() ? toDateInput() : day })}>+ Nova marcação</button>
+            {settings.allow_walk_in && <button type="button" className="ghost-button" onClick={() => setDraft({ department, day: toDateInput(), walkIn: true, employeeId: person || undefined })}>Chegou agora</button>}
+            <button type="button" className="primary-button" onClick={() => setDraft({ department, day: day < toDateInput() ? toDateInput() : day, employeeId: person || undefined })}>+ Nova marcação</button>
           </div>
         )}
       </div>
@@ -137,6 +144,12 @@ export function AgendaView(props: Props) {
               {Object.entries(STATUS_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </div>
+        )}
+        {people.length > 1 && (
+          <select className="touch-input agenda-person" aria-label={department === 'barbershop' ? 'Barbeiro' : 'Técnico'} value={person} onChange={(e) => setPerson(e.target.value)}>
+            <option value="">{department === 'barbershop' ? 'Todos os barbeiros' : 'Todos os técnicos'}</option>
+            {people.map((employee) => <option key={employee.id} value={employee.id}>{employeeName(employee)}</option>)}
+          </select>
         )}
         {departments.length > 1 && (
           <div className="chip-group">

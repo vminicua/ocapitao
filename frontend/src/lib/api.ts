@@ -27,6 +27,9 @@ import type {
   Vehicle,
   AnalyticsReport,
   SaleReceipt,
+  Promotion,
+  PromotionStatus,
+  AccountHistoryEntry,
 } from '../types/models'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000/api'
@@ -303,6 +306,15 @@ export function saveOperationalSessions(accessToken: string, department: string,
   return createRecord<OperationalSessionRecord[]>('/operational-sessions/snapshot/', { department, sessions, closed_ids: closedIds }, accessToken)
 }
 
+export function absorbOperationalSession(accessToken: string, targetId: string, sourceId: string) {
+  return createRecord<OperationalSessionRecord>(`/operational-sessions/${targetId}/absorb/`, { source_id: sourceId }, accessToken)
+}
+
+export function getAccountHistory(accessToken: string, department: string, dateFrom: string, dateTo: string) {
+  const query = new URLSearchParams({ department, date_from: dateFrom, date_to: dateTo })
+  return request<{ results: AccountHistoryEntry[]; truncated: boolean }>(`/operational-sessions/history/?${query}`, undefined, accessToken)
+}
+
 export function getServices(accessToken: string) {
   return requestList<Service>('/services/', accessToken)
 }
@@ -469,8 +481,10 @@ export function savePurchaseOrder(accessToken: string, payload: JsonRecord) { re
 export function savePurchaseOrderItem(accessToken: string, payload: JsonRecord) { return createRecord('/purchase-order-items/', payload, accessToken) }
 export function receivePurchaseOrder(accessToken: string, id: string, items: JsonRecord[]) { return createRecord(`/purchase-orders/${id}/receive/`, { items }, accessToken) }
 export function getStockCounts(accessToken: string) { return requestList<Record<string, unknown>>('/stock-counts/', accessToken) }
-export function getPromotions(accessToken: string) { return requestList<Record<string, unknown>>('/promotions/', accessToken) }
+export function getPromotions(accessToken: string) { return requestList<Promotion>('/promotions/', accessToken) }
 export function savePromotion(accessToken: string, payload: JsonRecord, id?: string) { return id ? updateRecord('/promotions/', id, payload, accessToken) : createRecord('/promotions/', payload, accessToken) }
+export function deletePromotion(accessToken: string, id: string) { return deleteRecord('/promotions/', id, accessToken) }
+export function previewPromotions(accessToken: string, payload: JsonRecord) { return createRecord<PromotionStatus[]>('/promotions/preview/', payload, accessToken) }
 export function getLoyaltyPrograms(accessToken: string) { return requestList<Record<string, unknown>>('/loyalty-programs/', accessToken) }
 export function saveLoyaltyProgram(accessToken: string, payload: JsonRecord, id?: string) { return id ? updateRecord('/loyalty-programs/', id, payload, accessToken) : createRecord('/loyalty-programs/', payload, accessToken) }
 

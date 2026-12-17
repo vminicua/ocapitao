@@ -1,0 +1,123 @@
+.account-history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  max-height: 92vh;
+}
+
+.account-history__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+.account-history__dates {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.account-history__dates input {
+  flex: 1;
+  min-width: 0;
+  max-width: 13rem;
+}
+
+.account-history__totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.75rem;
+  color: var(--muted);
+}
+
+.account-history__totals strong {
+  color: var(--text);
+}
+
+.account-history__list {
+  flex: 1;
+  min-height: 10rem;
+  overflow-y: auto;
+}
+
+.account-history__list h4 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 0.95rem;
+}
+
+.account-history__entry {
+  border-bottom: 1px solid var(--line);
+}
+
+.account-history__entry > button {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  min-height: 3.4rem;
+  padding: 0.5rem 0.2rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account-history__time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-history__who {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.account-history__who small {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-history__value {
+  display: grid;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.account-history__value .is-open { color: var(--accent); }
+.account-history__value .is-paid { color: var(--success); }
+.account-history__value .is-debt { color: #c2410c; }
+.account-history__value .is-cancelled,
+.account-history__value .is-merged { color: var(--muted); }
+
+.account-history__details {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0 0.2rem 0.9rem 3.4rem;
+}
+
+.account-history__details p {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0;
+}
+
+.account-history__details small {
+  color: var(--muted);
+}
+
+.account-history__receive {
+  display: flex;
+  gap: 0.6rem;
+}
+
+@media (max-width: 640px) {
+  .account-history__dates input { padding-inline: 0.5rem; font-size: 0.9rem; }
+  .account-history__details { padding-left: 0.2rem; }
+  .account-history__receive { flex-direction: column; }
+}

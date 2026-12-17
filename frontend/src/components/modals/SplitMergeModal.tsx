@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
-import { formatCurrency } from '../../lib/formatters'
-import type { DeptKind, Session } from '../../lib/useSessionManager'
+import { errorMessage, formatCurrency } from '../../lib/formatters'
+import type { DeptKind, OpenAccount, Session } from '../../lib/useSessionManager'
 
 const DEPT_COLORS: Record<DeptKind, string> = {
   bar: '#d97706',
@@ -15,20 +15,13 @@ const DEPT_LABELS: Record<DeptKind, string> = {
   carwash: 'Carwash',
 }
 
-interface CrossDeptEntry {
-  dept: DeptKind
-  label: string
-  session: Session
-}
-
 interface SplitMergeModalProps {
   mode: 'split' | 'merge'
   active: Session
   sessions: Session[]
-  crossDeptSessions?: CrossDeptEntry[]
+  others?: OpenAccount[]
   onSplit: (uids: string[]) => void
-  onMerge: (sourceIds: string[]) => void
-  onMergeCross?: (dept: DeptKind, sessionId: string) => void
+  onMerge: (sourceIds: string[]) => Promise<void>
   onClose: () => void
 }
 
@@ -36,18 +29,18 @@ export function SplitMergeModal({
   mode,
   active,
   sessions,
-  crossDeptSessions = [],
+  others = [],
   onSplit,
   onMerge,
-  onMergeCross,
   onClose,
 }: SplitMergeModalProps) {
   const [selectedUids, setSelectedUids] = useState<string[]>([])
   const [selectedSessions, setSelectedSessions] = useState<string[]>([])
-  const [selectedCross, setSelectedCross] = useState<Array<{ dept: DeptKind; id: string }>>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
-  const otherSessions = sessions.filter((s) => s.id !== active.id)
-  const hasCross = crossDeptSessions.length > 0
+  const otherSessions = sessions.filter((s) => s.id !== active.id && s.items.length > 0)
+  const hasCross = others.length > 0
 
   function toggleUid(uid: string) {
     setSelectedUids((prev) =>
@@ -61,33 +54,19 @@ export function SplitMergeModal({
     )
   }
 
-  function toggleCross(dept: DeptKind, id: string) {
-    setSelectedCross((prev) => {
-      const exists = prev.some((e) => e.dept === dept && e.id === id)
-      return exists
-        ? prev.filter((e) => !(e.dept === dept && e.id === id))
-        : [...prev, { dept, id }]
-    })
-  }
-
-  function isCrossSelected(dept: DeptKind, id: string) {
-    return selectedCross.some((e) => e.dept === dept && e.id === id)
-  }
-
-  function confirm() {
-    if (mode === 'split') {
-      onSplit(selectedUids)
-    } else {
-      if (selectedSessions.length > 0) onMerge(selectedSessions)
-      if (selectedCross.length > 0 && onMergeCross) {
-        for (const { dept, id } of selectedCross) {
-          onMergeCross(dept, id)
-        }
-      }
+  async function confirm() {
+    if (mode === 'split') return onSplit(selectedUids)
+    setBusy(true)
+    setError('')
+    try {
+      await onMerge(selectedSessions)
+    } catch (reason) {
+      setError(errorMessage(reason))
+      setBusy(false)
     }
   }
 
-  const totalSelected = selectedSessions.length + selectedCross.length
+  const totalSelected = selectedSessions.length
 
   const canConfirm =
     mode === 'split'
@@ -172,29 +151,29 @@ export function SplitMergeModal({
               <div className="split-merge-section" style={{ marginTop: otherSessions.length > 0 ? '0.85rem' : 0 }}>
                 <p className="split-merge-section__label">Outros departamentos</p>
                 <div className="split-items-list">
-                  {crossDeptSessions.map(({ dept, session }) => (
+                  {others.map((account) => (
                     <label
-                      key={`${dept}-${session.id}`}
-                      className={`split-item-row${isCrossSelected(dept, session.id) ? ' is-selected' : ''}`}
+                      key={account.id}
+                      className={`split-item-row${selectedSessions.includes(account.id) ? ' is-selected' : ''}`}
                     >
                       <input
                         type="checkbox"
-                        checked={isCrossSelected(dept, session.id)}
-                        onChange={() => toggleCross(dept, session.id)}
+                        checked={selectedSessions.includes(account.id)}
+                        onChange={() => toggleSession(account.id)}
                       />
                       <span className="split-item-name">
                         <span
                           className="split-dept-badge"
-                          style={{ color: DEPT_COLORS[dept], borderColor: `${DEPT_COLORS[dept]}40` }}
+                          style={{ color: DEPT_COLORS[account.dept], borderColor: `${DEPT_COLORS[account.dept]}40` }}
                         >
-                          {DEPT_LABELS[dept]}
+                          {DEPT_LABELS[account.dept]}
                         </span>
-                        {session.label}{session.clientName ? ` — ${session.clientName}` : ''}
-                        {session.vehiclePlate ? ` · ${session.vehiclePlate}` : ''}
+                        {account.label}{account.clientName ? ` — ${account.clientName}` : ''}
+                        {account.vehiclePlate ? ` · ${account.vehiclePlate}` : ''}
                       </span>
-                      <span className="split-item-qty">{session.items.length} itens</span>
+                      <span className="split-item-qty">{account.itemCount} itens</span>
                       <span className="split-item-price">
-                        {formatCurrency(session.items.reduce((t, i) => t + i.price * i.quantity, 0))}
+                        {formatCurrency(account.total)}
                       </span>
                     </label>
                   ))}
@@ -208,6 +187,7 @@ export function SplitMergeModal({
           </>
         )}
 
+        {error && <p className="danger-text" role="alert">{error}</p>}
         <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
           <button type="button" className="ghost-button" onClick={onClose} style={{ flex: 1 }}>
             Cancelar
@@ -216,8 +196,8 @@ export function SplitMergeModal({
             type="button"
             className="primary-button"
             style={{ flex: 2 }}
-            disabled={!canConfirm}
-            onClick={confirm}
+            disabled={!canConfirm || busy}
+            onClick={() => void confirm()}
           >
             {mode === 'split' ? 'Dividir' : `Juntar ${totalSelected > 0 ? `(${totalSelected})` : ''} conta${totalSelected !== 1 ? 's' : ''}`}
           </button>

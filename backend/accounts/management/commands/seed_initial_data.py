@@ -4,9 +4,11 @@ from django.conf import settings
 from django.utils import timezone
 
 from accounts.models import Employee, Permission, Role, User
+from bar.drinks import add_bar_drinks
 from bar.models import Product, ProductCategory
 from barbershop.menu import apply_official_menu
 from barbershop.models import Service, ServiceCategory
+from customers.loyalty import ensure_vip_card
 from settings_app.models import Settings
 
 
@@ -153,20 +155,24 @@ class Command(BaseCommand):
             ])
             roles[code] = role
 
-        if not User.objects.filter(email="admin@ocapitao.local").exists() and not default_pin:
-            raise CommandError("Defina INITIAL_ADMIN_PIN apenas para a criação inicial do administrador.")
-        admin_user, created = User.objects.get_or_create(
-            email="admin@ocapitao.local",
-            defaults={
-                "first_name": "Admin",
-                "last_name": "O Capitão",
-                "is_staff": True,
-                "is_superuser": True,
-                "role": roles["admin"],
-                "force_password_change": True,
-            },
+        # O email do administrador pode ter sido alterado: basta existir um para a instalação estar feita.
+        admin_user = (
+            User.objects.filter(email="admin@ocapitao.local").first()
+            or User.objects.filter(is_superuser=True).order_by("pk").first()
         )
+        created = admin_user is None
+        if created and not default_pin:
+            raise CommandError("Defina INITIAL_ADMIN_PIN apenas para a criação inicial do administrador.")
         if created:
+            admin_user = User(
+                email="admin@ocapitao.local",
+                first_name="Admin",
+                last_name="O Capitão",
+                is_staff=True,
+                is_superuser=True,
+                role=roles["admin"],
+                force_password_change=True,
+            )
             admin_user.username = "admin"
             admin_user.set_password(default_pin)
             admin_user.save()
@@ -270,6 +276,7 @@ class Command(BaseCommand):
 
         if Service.objects.exists() or Product.objects.exists():
             # O catálogo já pertence ao negócio; renomear um serviço não deve fazê-lo reaparecer.
+            ensure_vip_card()
             self.stdout.write(self.style.SUCCESS("Seeds iniciais verificadas; catálogo existente preservado."))
             return
 
@@ -326,6 +333,8 @@ class Command(BaseCommand):
             )
 
         apply_official_menu()
+        add_bar_drinks()
+        ensure_vip_card()
 
         lavagem_root_service, _ = ServiceCategory.objects.get_or_create(name="Lavagens", department="carwash", parent=None)
         detalhamento_root, _ = ServiceCategory.objects.get_or_create(name="Detalhamento", department="carwash", parent=None)

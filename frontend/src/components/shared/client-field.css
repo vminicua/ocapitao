@@ -1,0 +1,48 @@
+.client-field {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.client-field__saved {
+  margin: 0;
+  color: var(--success);
+  font-size: 0.88rem;
+}
+
+.client-field__action,
+.client-field__account {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.client-field__action strong,
+.client-field__account strong {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.client-field__account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 2px solid var(--accent);
+}
+
+.client-field__account small {
+  display: block;
+  color: var(--muted);
+}
+
+/* Total e subtotais ocupam a largura toda da conta. */
+.dept-cart-footer .dept-cart-total {
+  display: block;
+}

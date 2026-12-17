@@ -46,11 +46,11 @@ class Promotion(SyncableModel):
     description = models.TextField(blank=True)
     department = models.CharField(max_length=20, choices=[("barbershop", "Barbershop"), ("bar", "Bar"), ("carwash", "Carwash")])
     eligible_services = models.ManyToManyField("barbershop.Service", blank=True, related_name="promotions")
-    threshold_count = models.PositiveIntegerField(default=4)
+    threshold_count = models.PositiveIntegerField(default=3, help_text="Serviços pagos no mês antes de a oferta começar.")
     period = models.CharField(max_length=20, choices=[("calendar_month", "Mês civil")], default="calendar_month")
     reward_type = models.CharField(max_length=40, choices=RewardType.choices, default=RewardType.FREE_ELIGIBLE_SERVICES)
     reward_value = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    max_redemptions_per_period = models.PositiveIntegerField(default=0, help_text="Zero significa ilimitado.")
+    max_redemptions_per_period = models.PositiveIntegerField(default=0, help_text="Serviços oferecidos por cliente em cada mês. Zero significa todos os restantes.")
     starts_on = models.DateField(null=True, blank=True)
     ends_on = models.DateField(null=True, blank=True)
     active = models.BooleanField(default=True)
@@ -64,6 +64,7 @@ class PromotionRedemption(SyncableModel):
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="promotion_redemptions")
     sale = models.ForeignKey("pos.Sale", on_delete=models.PROTECT, related_name="promotion_redemptions")
     discount_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    free_units = models.PositiveIntegerField(default=0, help_text="Serviços abrangidos pela oferta nesta venda.")
     reversed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

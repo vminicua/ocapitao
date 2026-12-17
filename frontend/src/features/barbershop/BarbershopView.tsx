@@ -2,10 +2,13 @@ import { useState } from 'react'
 
 import { CalculatorModal } from '../../components/modals/CalculatorModal'
 import { PaymentModal } from '../../components/modals/PaymentModal'
-import { ClientAutocomplete } from '../../components/shared/ClientAutocomplete'
+import { ClientField } from '../../components/shared/ClientField'
+import { AccountHistory } from '../../components/shared/AccountHistory'
 import { SplitMergeModal } from '../../components/modals/SplitMergeModal'
 import { accountLabel, formatCurrency, toNumber } from '../../lib/formatters'
 import { useSessionManager } from '../../lib/useSessionManager'
+import { usePromotions } from '../../lib/usePromotions'
+import { LoyaltyCard } from '../../components/shared/LoyaltyCard'
 import type { Appointment, Customer, EmployeeRecord, PosCartItem, Product, SaleRecord, Service, Transaction } from '../../types/models'
 
 interface BarbershopViewProps {
@@ -17,6 +20,8 @@ interface BarbershopViewProps {
   services: Service[]
   onTransactionComplete: (transaction: Transaction) => Promise<SaleRecord>
   canApplyDiscount: boolean
+  onCreateCustomer?: (name: string, phone: string) => Promise<Customer>
+  onMarkAsPaid: (saleId: string, method: string) => Promise<void>
 }
 
 const CARD_TONES = [
@@ -37,11 +42,13 @@ export function BarbershopView({
   products,
   services,
   onTransactionComplete,
-  canApplyDiscount,
+  canApplyDiscount, onCreateCustomer, onMarkAsPaid,
 }: BarbershopViewProps) {
   const sm = useSessionManager('barbershop', accessToken)
+  const promotions = usePromotions(accessToken, sm.active.customerId, sm.active.items)
   const [search, setSearch] = useState('')
   const [showCalc, setShowCalc] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
   const [showPayment, setShowPayment] = useState(false)
   const [splitMode, setSplitMode] = useState<'split' | 'merge' | null>(null)
   const [editingLabel, setEditingLabel] = useState<string | null>(null)
@@ -153,6 +160,7 @@ export function BarbershopView({
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
           {todayAppts.length > 0 && <span className="chip">{todayAppts.length} marcações hoje</span>}
           {activeSessions > 0 && <span className="chip">{activeSessions} em atendimento</span>}
+          <button type="button" className="ghost-button" onClick={() => setShowHistory(true)}>Histórico</button>
           <button type="button" className="ghost-button" onClick={() => setShowCalc(true)}>🧮 Calculadora</button>
           <button type="button" className="primary-button" style={{ background: '#1f5fbf' }} onClick={() => sm.addSession()}>+ Nova Cadeira</button>
         </div>
@@ -310,32 +318,28 @@ export function BarbershopView({
               {sm.active.items.length > 1 && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('split')}>Dividir</button>
               )}
-              {sm.sessions.length > 1 && (
+              {(sm.others.length > 0 || sm.sessions.some((item) => item.id !== sm.activeId && item.items.length > 0)) && (
                 <button type="button" className="dept-cart-action-btn" onClick={() => setSplitMode('merge')}>Juntar</button>
               )}
             </div>
           </div>
 
           <div className="dept-cart-meta">
-            <ClientAutocomplete
-              value={sm.active.clientName ?? ''}
-              onChange={(name, customer) => sm.setMeta(sm.activeId, { clientName: name, customerId: customer?.id })}
+            <ClientField
+              key={sm.activeId}
+              session={sm.active}
               customers={customers}
-              placeholder="Nome do cliente (opcional)"
+              related={sm.related}
+              onChange={(meta) => sm.setMeta(sm.activeId, meta)}
+              onCreate={onCreateCustomer}
+              onMerge={(id) => sm.mergeSessions(sm.activeId, [id])}
             />
+            {promotions.statuses.map((status) => <LoyaltyCard key={status.id} status={status} />)}
             <select className="touch-input" value={sm.active.responsibleId ?? ''} onChange={(e) => sm.setMeta(sm.activeId, { responsibleId: e.target.value || undefined })}>
               <option value="">Barbeiro responsável</option>
               {employees.filter(e => e.is_active_employee && (e.department === 'barbershop' || e.department === 'management')).map(e => <option key={e.id} value={e.id}>{e.user.display_name || e.user.email}</option>)}
             </select>
             <select className="touch-input" value={sm.active.status ?? 'open'} onChange={(e) => sm.setMeta(sm.activeId, { status: e.target.value as typeof sm.active.status })}><option value="open">Aberta</option><option value="waiting">Aguardando</option><option value="in_progress">Em atendimento</option><option value="paused">Pausado</option><option value="awaiting_payment">Aguardando pagamento</option></select>
-            <input
-              type="tel"
-              className="touch-input"
-              placeholder="Telefone (opcional)"
-              value={sm.active.phone ?? ''}
-              onChange={(e) => sm.setMeta(sm.activeId, { phone: e.target.value })}
-              style={{ marginTop: '0.4rem' }}
-            />
           </div>
 
           <div className="dept-cart-items">
@@ -373,19 +377,24 @@ export function BarbershopView({
 
           <div className="dept-cart-footer">
             <div className="dept-cart-total">
+              {(sm.active.discount > 0 || promotions.offer > 0) && (
+                <div className="dept-cart-subtotal">
+                  <span>Subtotal</span><span>{formatCurrency(subtotal)}</span>
+                </div>
+              )}
+              {promotions.offer > 0 && (
+                <div className="dept-cart-subtotal dept-cart-subtotal--discount">
+                  <span>{promotions.offerName}</span><span>−{formatCurrency(promotions.offer)}</span>
+                </div>
+              )}
               {sm.active.discount > 0 && (
-                <>
-                  <div className="dept-cart-subtotal">
-                    <span>Subtotal</span><span>{formatCurrency(subtotal)}</span>
-                  </div>
-                  <div className="dept-cart-subtotal dept-cart-subtotal--discount">
-                    <span>Desconto</span><span>−{formatCurrency(sm.active.discount)}</span>
-                  </div>
-                </>
+                <div className="dept-cart-subtotal dept-cart-subtotal--discount">
+                  <span>Desconto</span><span>−{formatCurrency(sm.active.discount)}</span>
+                </div>
               )}
               <div className="dept-cart-total-row">
                 <span>Total</span>
-                <strong>{formatCurrency(activeTotal)}</strong>
+                <strong>{formatCurrency(Math.max(0, activeTotal - promotions.offer))}</strong>
               </div>
             </div>
             <button
@@ -410,10 +419,22 @@ export function BarbershopView({
         </aside>
       </div>
 
+      {showHistory && (
+        <AccountHistory
+          accessToken={accessToken}
+          department="barbershop"
+          onOpen={(id) => { if (sm.sessions.some((item) => item.id === id)) { sm.setActiveId(id); setShowHistory(false) } }}
+          onMarkAsPaid={onMarkAsPaid}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
+
       {showCalc && <CalculatorModal onClose={() => setShowCalc(false)} />}
 
       {showPayment && (
         <PaymentModal
+          accessToken={accessToken}
+          customerId={sm.active.customerId}
           label={accountLabel(sm.active.label, sm.active.clientName)}
           source="barbershop"
           items={sm.active.items}
@@ -429,10 +450,9 @@ export function BarbershopView({
           mode={splitMode}
           active={sm.active}
           sessions={sm.sessions}
-          crossDeptSessions={splitMode === 'merge' ? sm.getOtherDeptSessions() : []}
+          others={sm.others}
           onSplit={(uids) => { sm.splitSession(sm.activeId, uids); setSplitMode(null) }}
-          onMerge={(ids) => { sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
-          onMergeCross={(dept, id) => { sm.crossDeptMerge(dept, id); setSplitMode(null) }}
+          onMerge={async (ids) => { await sm.mergeSessions(sm.activeId, ids); setSplitMode(null) }}
           onClose={() => setSplitMode(null)}
         />
       )}
