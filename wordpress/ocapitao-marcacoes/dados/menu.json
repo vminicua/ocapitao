@@ -1,0 +1,314 @@
+[
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Corte normal",
+  "minutos": 30,
+  "preco": 150.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Punk",
+  "minutos": 30,
+  "preco": 150.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Escovinha",
+  "minutos": 30,
+  "preco": 150.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Fade, low, mid ou taper",
+  "minutos": 45,
+  "preco": 200.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Careca simples à máquina",
+  "minutos": 20,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Careca com navalha",
+  "minutos": 30,
+  "preco": 170.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Juba",
+  "minutos": 20,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Cortes",
+  "nome": "Style ou freestyle",
+  "minutos": 15,
+  "preco": 100.0,
+  "descricao": "Soma-se ao preço do corte."
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Barba",
+  "minutos": 20,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Sobrancelhas",
+  "minutos": 10,
+  "preco": 50.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Corte normal ou punk com barba",
+  "minutos": 45,
+  "preco": 200.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Fade com barba",
+  "minutos": 60,
+  "preco": 250.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Careca com navalha e barba",
+  "minutos": 45,
+  "preco": 220.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Barba",
+  "nome": "Corte normal, barba e sobrancelhas",
+  "minutos": 55,
+  "preco": 230.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Putos",
+  "nome": "Corte de puto",
+  "minutos": 30,
+  "preco": 100.0,
+  "descricao": "Até 12 anos."
+ },
+ {
+  "id": "",
+  "categoria": "Putos",
+  "nome": "Fade de puto",
+  "minutos": 40,
+  "preco": 150.0,
+  "descricao": "Até 12 anos."
+ },
+ {
+  "id": "",
+  "categoria": "Putos",
+  "nome": "Pai e puto",
+  "minutos": 60,
+  "preco": 220.0,
+  "descricao": "Corte normal para os dois; puto até 12 anos."
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Pintura a preto, só cabelo",
+  "minutos": 30,
+  "preco": 150.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Pintura a preto, só barba",
+  "minutos": 20,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Corte normal ou punk com pintura a preto",
+  "minutos": 60,
+  "preco": 250.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Punk com style e pintura a preto",
+  "minutos": 75,
+  "preco": 350.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Careca com navalha, pintura na barba e lavagem",
+  "minutos": 60,
+  "preco": 320.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Cores, cabelo curto, sem lavagem",
+  "minutos": 60,
+  "preco": 500.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Cores, cabelo curto, com lavagem",
+  "minutos": 75,
+  "preco": 550.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Pintura",
+  "nome": "Cores, cabelo longo, com lavagem",
+  "minutos": 120,
+  "preco": 1000.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Lavagem e textura",
+  "nome": "Lavagem",
+  "minutos": 15,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Lavagem e textura",
+  "nome": "Lavar e esticar",
+  "minutos": 30,
+  "preco": 150.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Lavagem e textura",
+  "nome": "Franjinha",
+  "minutos": 20,
+  "preco": 100.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Lavagem e textura",
+  "nome": "Texturizar",
+  "minutos": 60,
+  "preco": 200.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Lavagem e textura",
+  "nome": "Texturizar e franjinha",
+  "minutos": 75,
+  "preco": 250.0,
+  "descricao": ""
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar simples",
+  "minutos": 60,
+  "preco": 100.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar média",
+  "minutos": 90,
+  "preco": 150.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar trabalhada",
+  "minutos": 120,
+  "preco": 200.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar simples e cortar",
+  "minutos": 90,
+  "preco": 200.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar média e cortar",
+  "minutos": 120,
+  "preco": 250.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar trabalhada e cortar",
+  "minutos": 150,
+  "preco": 300.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar simples e franjinha",
+  "minutos": 75,
+  "preco": 150.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar média e franjinha",
+  "minutos": 105,
+  "preco": 200.0,
+  "descricao": "Sem mechas."
+ },
+ {
+  "id": "",
+  "categoria": "Tranças",
+  "nome": "Trançar trabalhada e franjinha",
+  "minutos": 135,
+  "preco": 250.0,
+  "descricao": "Sem mechas."
+ }
+]

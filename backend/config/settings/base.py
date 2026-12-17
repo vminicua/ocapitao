@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "sync",
     "reports",
     "settings_app",
+    "website",
 ]
 
 MIDDLEWARE = [

@@ -14,7 +14,7 @@ class SyncConfig(AppConfig):
         from . import signals  # noqa: F401
 
         # Database/setup commands must never create network side effects.
-        non_serving_commands = {"check", "makemigrations", "migrate", "seed_initial_data", "shell", "test"}
+        non_serving_commands = {"check", "ligar_site", "makemigrations", "migrate", "seed_initial_data", "shell", "test"}
         if any(command in sys.argv for command in non_serving_commands):
             return
 

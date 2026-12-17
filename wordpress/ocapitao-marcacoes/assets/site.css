@@ -1,0 +1,164 @@
+@font-face { font-family: 'Barlow OC'; src: url(fontes/barlow-400.woff2) format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Barlow OC'; src: url(fontes/barlow-600.woff2) format('woff2'); font-weight: 600 700; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed OC'; src: url(fontes/barlowcondensed-600.woff2) format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed OC'; src: url(fontes/barlowcondensed-700.woff2) format('woff2'); font-weight: 700; font-display: swap; }
+
+/* Cores do logótipo oficial. */
+:root {
+  --oc-amarelo: #ffcc00;
+  --oc-azul: #184eff;
+  --oc-vermelho: #e81c2c;
+  --oc-preto: #000;
+  --oc-cinza: #55555a;
+  --oc-claro: #f1f1ef;
+  --oc-linha: #d4d4d0;
+  --oc-titulo: 'Barlow Condensed OC', 'Arial Narrow', sans-serif;
+  --oc-texto: 'Barlow OC', Arial, sans-serif;
+}
+
+html { scroll-behavior: smooth; }
+body.elementor-template-canvas { margin: 0; background: #fff; color: var(--oc-preto); font-family: var(--oc-texto); font-size: 18px; line-height: 1.5; }
+h1.elementor-heading-title { text-wrap: balance; }
+.ocap-abertura h1.elementor-heading-title { letter-spacing: -0.015em; }
+
+[class^='ocap-'], [class^='ocap-'] * { box-sizing: border-box; }
+[class^='ocap-'] a:focus-visible, [class^='ocap-'] button:focus-visible, [class^='ocap-'] input:focus-visible,
+.elementor-button:focus-visible { outline: 3px solid var(--oc-azul); outline-offset: 2px; }
+
+/* Topo */
+.ocap-topo { background: #fff; }
+.ocap-topo::before { content: ''; display: block; height: 10px; background: repeating-linear-gradient(115deg, var(--oc-vermelho) 0 22px, #fff 22px 44px, var(--oc-azul) 44px 66px, #fff 66px 88px); }
+.ocap-topo__linha { max-width: 1168px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ocap-topo a { color: var(--oc-preto); text-decoration: none; }
+.ocap-topo__marca { display: flex; align-items: center; gap: 10px; font: 700 26px/1 var(--oc-titulo); white-space: nowrap; }
+.ocap-topo nav { display: flex; align-items: center; gap: 28px; font-weight: 600; font-size: 17px; }
+.ocap-topo nav a:not(.ocap-botao) { padding: 10px 0; }
+.ocap-topo nav a:not(.ocap-botao):hover { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+.ocap-botao, .ocap-topo a.ocap-botao { display: inline-block; border: 0; border-radius: 4px; padding: 16px 28px; background: var(--oc-preto); color: #fff; font: 600 19px/1.2 var(--oc-texto); cursor: pointer; text-decoration: none; }
+.ocap-botao:hover, .ocap-topo a.ocap-botao:hover, .ocap-botao:focus { background: var(--oc-azul); color: #fff; }
+.ocap-botao:disabled { background: #8b8b90; cursor: progress; }
+.ocap-topo a.ocap-botao--pequeno { padding: 12px 18px; font-size: 17px; }
+
+/* Selo: o anel de poste de barbeiro dá uma volta ao abrir a página. */
+.ocap-selo svg { display: block; width: 100%; height: auto; }
+.ocap-abertura__selo { align-self: stretch; }
+.ocap-abertura .ocap-selo { width: 660px; margin: -110px 0 -190px 40px; }
+.ocap-anel { transform-origin: 1200px 1200px; animation: ocap-volta 2.6s cubic-bezier(.2, .7, .1, 1) both; }
+@keyframes ocap-volta { from { transform: rotate(-154.2857deg); } to { transform: rotate(0); } }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .ocap-anel { animation: none; }
+}
+
+/* Preços: como o quadro na parede, nome à esquerda e preço à direita. */
+.ocap-precos { display: grid; gap: 44px; }
+.ocap-precos__grupo { display: grid; grid-template-columns: 250px 1fr; gap: 24px; }
+.ocap-precos h3 { margin: 0; font: 700 34px/1.1 var(--oc-titulo); }
+.ocap-precos ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 48px; }
+.ocap-precos li { break-inside: avoid; margin: 0; }
+.ocap-precos li > * { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 8px; margin: 0 -8px; border-radius: 4px; color: var(--oc-preto); text-decoration: none; line-height: 1.35; }
+.ocap-precos li > a:hover, .ocap-precos li > a:focus-visible { background: var(--oc-amarelo); color: var(--oc-preto); }
+.ocap-precos small { display: block; color: var(--oc-cinza); font-size: 15px; }
+.ocap-precos li > a:hover small { color: var(--oc-preto); }
+.ocap-precos__valor { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Contactos */
+.ocap-contactos { display: flex; flex-wrap: wrap; gap: 32px 72px; margin: 0; }
+.ocap-contactos dt { font: 600 24px/1.2 var(--oc-titulo); margin-bottom: 6px; }
+.ocap-contactos dd { margin: 0; line-height: 1.7; }
+.ocap-contactos a, .ocap-marcar a:not(.ocap-botao) { color: var(--oc-preto); text-decoration: underline; text-underline-offset: 3px; }
+.ocap-aviso { padding: 14px 16px; background: var(--oc-amarelo); border-radius: 4px; margin: 0; }
+
+.ocap-rodape { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 28px max(24px, calc((100% - 1120px) / 2)); background: var(--oc-preto); color: #fff; }
+.ocap-rodape p { margin: 0; }
+.ocap-rodape a { color: #fff; text-underline-offset: 3px; }
+
+/* Formulários comuns */
+.ocap-marcar fieldset, .ocap-area fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ocap-marcar legend, .ocap-area h2 { font: 700 34px/1.1 var(--oc-titulo); padding: 0; margin: 0 0 16px; }
+.ocap-campo { display: block; margin: 0 0 18px; font-weight: 600; }
+.ocap-campo input { display: block; width: 100%; margin-top: 6px; padding: 14px; border: 2px solid var(--oc-preto); border-radius: 4px; background: #fff; color: var(--oc-preto); font: 400 18px/1.3 var(--oc-texto); }
+.ocap-campo small { display: block; margin-top: 4px; font-weight: 400; color: var(--oc-cinza); }
+.ocap-erro { margin: 16px 0; padding: 14px 16px; border: 2px solid var(--oc-vermelho); border-radius: 4px; font-weight: 600; }
+.ocap-erro:empty { display: none; }
+.ocap-armadilha { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+/* Marcar */
+.ocap-marcar { max-width: 760px; }
+.ocap-marcar form { display: grid; gap: 48px; }
+.ocap-opcao { position: relative; display: block; cursor: pointer; }
+.ocap-opcao > input { position: absolute; opacity: 0; pointer-events: none; }
+.ocap-opcao > span { display: block; border: 2px solid var(--oc-linha); border-radius: 4px; padding: 11px 14px; line-height: 1.3; text-align: center; }
+.ocap-opcao:hover > span { border-color: var(--oc-preto); }
+.ocap-opcao > input:checked + span { background: var(--oc-amarelo); border-color: var(--oc-preto); font-weight: 600; }
+.ocap-opcao > input:focus-visible + span { outline: 3px solid var(--oc-azul); outline-offset: 2px; }
+.ocap-opcao > input:disabled + span { color: #6b6b70; background: var(--oc-claro); border-color: var(--oc-claro); cursor: not-allowed; }
+.ocap-marcar details { border-bottom: 1px solid var(--oc-linha); }
+.ocap-marcar summary { padding: 14px 0; font: 600 24px/1.2 var(--oc-titulo); cursor: pointer; }
+.ocap-servicos { display: grid; gap: 8px; padding: 2px 2px 18px; }
+.ocap-servicos .ocap-opcao > span { display: flex; justify-content: space-between; gap: 16px; text-align: left; }
+.ocap-servicos em { font-style: normal; white-space: nowrap; }
+.ocap-servicos small { display: block; font-weight: 400; color: var(--oc-cinza); }
+.ocap-servicos input:checked + span small { color: var(--oc-preto); }
+.ocap-linha { display: flex; flex-wrap: wrap; gap: 8px; }
+.ocap-dias { display: flex; gap: 8px; overflow-x: auto; padding: 4px 4px 14px; margin: 0 -4px 12px; scroll-snap-type: x proximity; }
+.ocap-dias .ocap-opcao { flex: 0 0 76px; scroll-snap-align: start; }
+.ocap-dias b { display: block; font: 700 28px/1.1 var(--oc-titulo); }
+.ocap-dias .ocap-opcao > span { padding: 8px 4px; font-size: 15px; }
+.ocap-horas { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; min-height: 52px; }
+.ocap-horas p { grid-column: 1 / -1; margin: 0; }
+.ocap-resumo { margin: 0 0 20px; font-size: 20px; }
+.ocap-feito { border-radius: 4px; background: var(--oc-amarelo); padding: 32px; }
+.ocap-feito h2 { font: 700 44px/1 var(--oc-titulo); margin: 0 0 16px; }
+.ocap-feito p { margin: 0 0 12px; font-size: 20px; }
+
+/* Entrada da equipa */
+.ocap-entrar { max-width: 380px; }
+.ocap-area__topo { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 28px; }
+.ocap-area__topo h2 { margin: 0; font-size: 48px; }
+.ocap-discreto { border: 0; background: none; padding: 10px 0; font: 600 17px/1.2 var(--oc-texto); color: var(--oc-preto); text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.ocap-discreto:hover, .ocap-discreto:focus { background: none; color: var(--oc-azul); }
+.ocap-filtro { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-bottom: 28px; }
+.ocap-filtro .ocap-campo { margin: 0; font-size: 15px; }
+.ocap-filtro input { padding: 10px 12px; }
+.ocap-atalho { border: 2px solid var(--oc-linha); border-radius: 4px; background: #fff; color: var(--oc-preto); padding: 10px 14px; font: 400 17px/1.4 var(--oc-texto); cursor: pointer; }
+.ocap-atalho:hover, .ocap-atalho:focus { border-color: var(--oc-preto); background: #fff; color: var(--oc-preto); }
+.ocap-atalho[aria-pressed='true'] { background: var(--oc-amarelo); border-color: var(--oc-preto); font-weight: 600; }
+.ocap-total { margin: 0; font: 700 72px/1 var(--oc-titulo); }
+.ocap-total + p { margin: 6px 0 32px; color: var(--oc-cinza); }
+.ocap-quadros { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 32px 56px; margin-bottom: 44px; }
+.ocap-area h3 { font: 600 26px/1.2 var(--oc-titulo); margin: 0 0 8px; }
+.ocap-quadros dl { margin: 0; }
+.ocap-quadros dl div { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+.ocap-quadros dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ocap-area table { width: 100%; border-collapse: collapse; font-size: 17px; margin: 0; }
+.ocap-area th, .ocap-area td { text-align: left; padding: 10px 14px 10px 0; border: 0; border-bottom: 1px solid var(--oc-linha); vertical-align: top; background: none; }
+.ocap-area th { font-weight: 600; font-size: 15px; color: var(--oc-cinza); }
+.ocap-area .ocap-valor { text-align: right; padding-right: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ocap-area tr.ocap-cancelada td { color: #6b6b70; }
+.ocap-area tr.ocap-cancelada .ocap-valor { text-decoration: line-through; }
+.ocap-area h3.ocap-area__dia { margin: 28px 0 0; }
+.ocap-atualizado { color: var(--oc-cinza); font-size: 16px; margin: 28px 0 0; }
+
+@media (max-width: 1100px) {
+  .ocap-abertura .ocap-selo { width: 520px; margin: -60px 0 -120px 24px; }
+}
+@media (max-width: 767px) {
+  .ocap-topo__linha { padding: 10px 16px; }
+  .ocap-topo__extra { display: none; }
+  .ocap-topo nav { gap: 16px; }
+  .ocap-topo__marca { font-size: 22px; gap: 8px; }
+  .ocap-topo__marca img { width: 40px; height: 40px; }
+  .ocap-abertura .ocap-selo { width: 118%; margin: 12px -9% -46%; }
+  .ocap-precos__grupo { grid-template-columns: 1fr; gap: 8px; }
+  .ocap-precos ul { columns: 1; }
+  .ocap-total { font-size: 54px; }
+  /* Cada linha da tabela passa a um bloco: o principal e o valor em cima, o resto por baixo. */
+  .ocap-area thead { position: absolute; left: -9999px; }
+  .ocap-area tr { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 10px 0; border-bottom: 1px solid var(--oc-linha); }
+  .ocap-area td { border: 0; padding: 0; grid-column: 1; }
+  .ocap-area td:empty { display: none; }
+  .ocap-area td.ocap-principal { order: -2; font-weight: 600; }
+  .ocap-area td.ocap-valor { order: -1; grid-column: 2; }
+}
