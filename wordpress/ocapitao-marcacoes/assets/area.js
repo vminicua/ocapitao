@@ -119,7 +119,7 @@
     }
     de.addEventListener('change', atualizar)
     ate.addEventListener('change', atualizar)
-    corpo.replaceChildren(el('div', { class: 'ocap-filtro' }, botoes, el('label', { class: 'ocap-campo' }, 'De', de), el('label', { class: 'ocap-campo' }, 'Até', ate)), saida)
+    corpo.replaceChildren(el('div', { class: 'ocap-filtro' }, botoes, el('div', { class: 'ocap-datas' }, el('label', { class: 'ocap-campo' }, 'De', de), el('label', { class: 'ocap-campo' }, 'Até', ate))), saida)
     usar(atalhos[0][1], atalhos[0][2])
   }
 
@@ -135,7 +135,7 @@
         el('h3', { class: 'ocap-area__dia' }, longa(dia)),
         tabela([['Hora'], ['Cliente'], ['Serviço'], ['Estado']], el('tbody', {}, marcacoes.filter((item) => item.dia === dia).map((item) =>
           el('tr', { class: ['cancelled', 'no_show'].includes(item.estado) ? 'ocap-cancelada' : null },
-            el('td', { class: 'ocap-principal' }, `${item.hora} às ${item.fim}`), el('td', {}, item.cliente), el('td', {}, item.servico), el('td', {}, ESTADOS[item.estado] || item.estado))))),
+            el('td', { class: 'ocap-principal' }, `${item.hora} às ${item.fim}`), el('td', {}, item.cliente), el('td', {}, item.servico || 'Serviço por escolher'), el('td', {}, ESTADOS[item.estado] || item.estado))))),
       ])
     })
   }

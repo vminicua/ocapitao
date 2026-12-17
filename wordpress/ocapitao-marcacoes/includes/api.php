@@ -4,6 +4,7 @@ defined( 'ABSPATH' ) || exit;
 const OCAPITAO_API = 'ocapitao/v1';
 const OCAPITAO_DIAS_A_FRENTE = 30;
 const OCAPITAO_ANTECEDENCIA = 3600;
+const OCAPITAO_MINUTOS_SEM_SERVICO = 30;
 const OCAPITAO_MARCACOES_POR_HORA = 10;
 const OCAPITAO_MARCACOES_POR_TELEFONE = 3;
 
@@ -123,7 +124,8 @@ function ocapitao_horas_do_pedido( string $servico_id, string $barbeiro_id, stri
 		return ocapitao_erro( 'As marcações pelo site estão paradas neste momento.', 503 );
 	}
 	$loja    = ocapitao_loja();
-	$servico = ocapitao_achar( $loja['servicos'], $servico_id );
+	// O serviço é opcional: quem não escolhe diz na barbearia, e reserva-se meia hora.
+	$servico = '' === $servico_id ? array( 'nome' => '', 'minutos' => OCAPITAO_MINUTOS_SEM_SERVICO ) : ocapitao_achar( $loja['servicos'], $servico_id );
 	$ids     = array_column( $loja['barbeiros'], 'id' );
 	if ( ! $servico || ( '' !== $barbeiro_id && ! in_array( $barbeiro_id, $ids, true ) ) ) {
 		return ocapitao_erro( 'Esse serviço ou barbeiro já não está disponível. Atualize a página.', 400 );

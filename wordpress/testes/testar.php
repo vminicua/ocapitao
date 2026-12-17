@@ -94,6 +94,8 @@ igual( 400, estado( $pedir( array( 'bilhete' => ( time() - 60 ) . '.falso' ) ) )
 igual( 400, estado( $pedir( array( 'telefone' => '12' ) ) ), 'telefone errado' );
 igual( 400, estado( $pedir( array( 'nome' => 'http://spam.test' ) ) ), 'nome com endereço' );
 igual( 400, estado( $pedir( array( 'servico' => 'outro' ) ) ), 'serviço que não existe' );
+$livre = ocapitao_horas_do_pedido( '', ANA, ocapitao_dia( $as( '08:00' ) ) );
+igual( array( '', 30, true ), array( $livre['servico']['nome'], $livre['servico']['minutos'], isset( $livre['livres'][ $as( '08:00' ) ] ) ), 'sem serviço escolhido reserva meia hora' );
 igual( 409, estado( $pedir( array( 'inicio' => (string) $as( '09:30' ) ) ) ), 'hora ocupada na loja' );
 igual( 409, estado( $pedir( array( 'inicio' => (string) ( $as( '08:00' ) + 60 ) ) ) ), 'hora fora da grelha' );
 igual( 409, estado( $pedir( array( 'inicio' => (string) $as( '12:00' ) ) ) ), 'depois do fecho' );
@@ -185,11 +187,21 @@ igual( array( 'Todos os dias, das 8h às 12h' ), ocapitao_horario(), 'horário' 
 $GLOBALS['opcoes']['ocapitao_loja']['negocio']['dias_fechados'] = array( 6, 0 );
 $GLOBALS['opcoes']['ocapitao_loja']['negocio']['fecha'] = '20:30';
 igual( array( 'Aberto das 8h às 20h30', 'Fechado: segunda e domingo' ), ocapitao_horario(), 'horário com dias fechados' );
+igual( true, str_contains( ocapitao_peca( 'contactos' ), '6HGR+8GQ Chinguize' ), 'localização' );
+igual( false, str_contains( ocapitao_peca( 'rodape' ), 'Instagram' ), 'rede por preencher não aparece' );
+$GLOBALS['opcoes']['ocapitao_ligacoes'] = array( 'instagram' => 'https://www.instagram.com/teste', 'revista' => 'https://exemplo.test/revista.pdf' );
+igual( true, str_contains( ocapitao_peca( 'rodape' ), 'instagram.com/teste' ), 'rede preenchida aparece' );
+igual( true, str_contains( ocapitao_peca( 'revista' ), 'revista.pdf' ), 'revista' );
+igual( true, count( ocapitao_proximas_horas( 6 )['horas'] ) > 0 && str_contains( ocapitao_peca( 'livres' ), '/marcar/?dia=' ), 'próximas horas livres' );
 igual( '1 000 MT', ocapitao_preco( 1000.0 ), 'preço' );
 igual( true, str_contains( ocapitao_peca( 'contactos' ), 'https://wa.me/258841234567' ), 'WhatsApp' );
 igual( true, str_contains( ocapitao_peca( 'precario' ), '/marcar/?servico=' . CORTE ), 'o preço leva à marcação' );
 $GLOBALS['opcoes']['ocapitao_loja']['recebido_em'] = time() - 4 * 86400;
 igual( false, ocapitao_api_catalogo()['aberto'], 'loja sem dar sinal há quatro dias' );
+
+ocapitao_apagar_dados();
+igual( array(), ocapitao_loja(), 'loja esquecida' );
+igual( 401, estado( ocapitao_entrar( 'ana', '8274' ) ), 'depois de desligar a loja, o PIN certo já não entra' );
 
 ob_end_clean();
 echo $falhas ? "$falhas de $feitos falharam.\n" : "$feitos verificações passaram.\n";

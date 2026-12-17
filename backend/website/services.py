@@ -28,6 +28,8 @@ from .models import WebsiteLink
 
 logger = logging.getLogger(__name__)
 
+# Para quem marca sem dizer o serviço. Está inativo: não aparece nos preços e a caixa não o cobra.
+UNDECIDED_SERVICE = UUID("0ca91700-0000-4000-8000-000000000001")
 KEYRING_SERVICE = "O Capitao Site"
 INTERVAL_SECONDS = 60
 TIMEOUT = 25
@@ -78,6 +80,14 @@ def display_name(user) -> str:
 
 # ---------------------------------------------------------------- receber marcações
 
+def undecided_service() -> Service:
+    service, _ = Service.objects.update_or_create(pk=UNDECIDED_SERVICE, defaults={
+        "department": Appointment.Department.BARBERSHOP, "category": "Site", "name": "Serviço por escolher",
+        "duration_minutes": 30, "price": 0, "active": False, "deleted_at": None,
+    })
+    return service
+
+
 def _find_customer(name: str, phone: str) -> tuple[Customer, str]:
     digits = "".join(char for char in phone if char.isdigit())
     if len(digits) == 12 and digits.startswith("258"):
@@ -99,7 +109,7 @@ def import_booking(data: dict) -> dict:
         name = " ".join(str(data["nome"]).split())[:150]
         phone = str(data["telefone"])[:25]
         start = datetime.fromtimestamp(int(data["inicio"]), tz=dt_timezone.utc)
-        service_id = UUID(str(data["servico"]))
+        service_id = UUID(str(data["servico"])) if data["servico"] else None
         wanted = str(data["barbeiro"])
         if not name or sum(char.isdigit() for char in phone) < 8:
             raise ValueError
@@ -107,7 +117,7 @@ def import_booking(data: dict) -> dict:
         return {**result, "estado": "recusada", "motivo": "Dados incompletos."}
     if Appointment.objects.filter(pk=booking_id).exists():
         return result
-    service = Service.objects.filter(
+    service = undecided_service() if service_id is None else Service.objects.filter(
         pk=service_id, department=Appointment.Department.BARBERSHOP, deleted_at__isnull=True
     ).first()
     team = bookable_employees(Appointment.Department.BARBERSHOP)
@@ -125,6 +135,8 @@ def import_booking(data: dict) -> dict:
     employee = employee or team[0]
 
     notes = ["Marcação feita no site."]
+    if service_id is None:
+        notes.append("Escolha o serviço antes de cobrar.")
     if problem:
         # O cliente já recebeu a resposta do site: a marcação entra e a casa resolve com ele.
         notes.append(f"ATENÇÃO: {problem} Contacte o cliente.")

@@ -42,8 +42,14 @@ class Ocapitao_Widget_Marcar extends Ocapitao_Widget {
 		return array( 'ocapitao-marcar' );
 	}
 }
+class Ocapitao_Widget_Livres extends Ocapitao_Widget {
+	const PECA = 'livres', TITULO = 'O Capitão: próximas horas livres', ICONE = 'eicon-clock-o';
+}
+class Ocapitao_Widget_Revista extends Ocapitao_Widget {
+	const PECA = 'revista', TITULO = 'O Capitão: revista', ICONE = 'eicon-image-box';
+}
 class Ocapitao_Widget_Contactos extends Ocapitao_Widget {
-	const PECA = 'contactos', TITULO = 'O Capitão: horário e contactos', ICONE = 'eicon-map-pin';
+	const PECA = 'contactos', TITULO = 'O Capitão: mapa e contactos', ICONE = 'eicon-map-pin';
 }
 class Ocapitao_Widget_Area extends Ocapitao_Widget {
 	const PECA = 'area', TITULO = 'O Capitão: entrada da equipa', ICONE = 'eicon-lock-user';
@@ -56,7 +62,7 @@ class Ocapitao_Widget_Rodape extends Ocapitao_Widget {
 }
 
 function ocapitao_registar_widgets( $gestor ): void {
-	foreach ( array( 'Topo', 'Selo', 'Precario', 'Marcar', 'Contactos', 'Area', 'Rodape' ) as $nome ) {
+	foreach ( array( 'Topo', 'Selo', 'Precario', 'Marcar', 'Livres', 'Revista', 'Contactos', 'Area', 'Rodape' ) as $nome ) {
 		$classe = "Ocapitao_Widget_$nome";
 		$gestor->register( new $classe() );
 	}

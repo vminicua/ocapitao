@@ -6,7 +6,9 @@ define( 'DAY_IN_SECONDS', 86400 );
 define( 'HOUR_IN_SECONDS', 3600 );
 define( 'OBJECT_K', 'OBJECT_K' );
 define( 'ARRAY_A', 'ARRAY_A' );
-@mkdir( ABSPATH . 'wp-admin/includes', 0777, true );
+if ( ! is_dir( ABSPATH . 'wp-admin/includes' ) ) {
+	mkdir( ABSPATH . 'wp-admin/includes', 0777, true );
+}
 file_put_contents( ABSPATH . 'wp-admin/includes/upgrade.php', '<?php' );
 
 $GLOBALS['opcoes'] = array();
@@ -19,6 +21,7 @@ function plugin_dir_path( $f ) { return dirname( $f ) . '/'; }
 function plugin_dir_url() { return '/'; }
 function register_activation_hook() {}
 function get_option( $n, $d = false ) { return $GLOBALS['opcoes'][ $n ] ?? $d; }
+function delete_option( $n ) { unset( $GLOBALS['opcoes'][ $n ] ); return true; }
 function update_option( $n, $v ) { $GLOBALS['opcoes'][ $n ] = $v; return true; }
 function wp_cache_delete() {}
 function home_url() { return 'https://site.test'; }

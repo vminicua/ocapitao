@@ -32,14 +32,6 @@ function ocapitao_titulo( string $texto, string $nivel, int $grande, int $pequen
 	) );
 }
 
-function ocapitao_paragrafo( string $texto, int $tamanho = 20 ): array {
-	return ocapitao_widget( 'text-editor', array(
-		'editor' => "<p>$texto</p>", 'text_color' => '#000000',
-		'typography_typography' => 'custom', 'typography_font_family' => 'Barlow OC', 'typography_font_weight' => '400',
-		'typography_font_size' => ocapitao_medida( $tamanho ), 'typography_line_height' => ocapitao_medida( 1.5, 'em' ),
-	) );
-}
-
 function ocapitao_inteira( string $widget, array $mais = array() ): array {
 	return ocapitao_caixa( $mais + array( 'content_width' => 'full', 'padding' => ocapitao_margens( 0, 0, 0 ) ), array( ocapitao_widget( $widget ) ) );
 }
@@ -54,28 +46,25 @@ function ocapitao_seccao( array $filhos, array $mais = array() ): array {
 function ocapitao_desenho_das_paginas(): array {
 	$topo   = ocapitao_inteira( 'ocapitao-topo' );
 	$rodape = ocapitao_inteira( 'ocapitao-rodape' );
+	$sem      = ocapitao_margens( 0, 0, 0 );
 	$abertura = ocapitao_caixa( array(
 		'content_width' => 'boxed', 'boxed_width' => ocapitao_medida( 1120 ), 'css_classes' => 'ocap-abertura',
-		'background_background' => 'classic', 'background_color' => '#FFCC00', 'overflow' => 'hidden',
-		'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_align_items' => 'center',
-		'padding' => ocapitao_margens( 72, 24, 72 ), 'padding_mobile' => ocapitao_margens( 40, 20, 0 ),
+		'background_background' => 'classic', 'background_color' => '#000000',
+		'flex_direction' => 'row', 'flex_direction_mobile' => 'column', 'flex_align_items' => 'center', 'flex_justify_content' => 'space-between',
+		'padding' => ocapitao_margens( 64, 24, 80 ), 'padding_mobile' => ocapitao_margens( 36, 20, 48 ),
 	), array(
-		ocapitao_caixa( array( 'content_width' => 'full', 'width' => ocapitao_medida( 56, '%' ), 'width_mobile' => ocapitao_medida( 100, '%' ), 'flex_direction' => 'column', 'flex_gap' => array( 'unit' => 'px', 'size' => 24, 'column' => '24', 'row' => '24' ), 'padding' => ocapitao_margens( 0, 0, 0 ) ), array(
-			ocapitao_titulo( 'Corte, barba e tranças com hora marcada', 'h1', 92, 54 ),
-			ocapitao_paragrafo( 'Escolha o serviço, o barbeiro e a hora. Paga na barbearia.', 22 ),
-			ocapitao_widget( 'button', array(
-				'text' => 'Marcar hora', 'link' => array( 'url' => '/marcar/', 'is_external' => '', 'nofollow' => '' ), 'background_color' => '#000000', 'button_text_color' => '#FFFFFF',
-				'button_background_hover_color' => '#184EFF', 'typography_typography' => 'custom', 'typography_font_family' => 'Barlow OC', 'typography_font_weight' => '600', 'typography_font_size' => ocapitao_medida( 20 ),
-				'border_radius' => array( 'unit' => 'px', 'top' => '4', 'right' => '4', 'bottom' => '4', 'left' => '4', 'isLinked' => true ), 'text_padding' => ocapitao_margens( 18, 32, 18 ),
-			) ),
+		ocapitao_caixa( array( 'content_width' => 'full', 'width' => ocapitao_medida( 56, '%' ), 'width_mobile' => ocapitao_medida( 100, '%' ), 'flex_direction' => 'column', 'flex_gap' => array( 'unit' => 'px', 'size' => 28, 'column' => '28', 'row' => '28' ), 'padding' => $sem ), array(
+			ocapitao_titulo( 'Corte, barba e tranças com hora marcada', 'h1', 84, 50, '#FFFFFF' ),
+			ocapitao_widget( 'ocapitao-livres' ),
 		), true ),
-		ocapitao_caixa( array( 'content_width' => 'full', 'width' => ocapitao_medida( 44, '%' ), 'width_mobile' => ocapitao_medida( 100, '%' ), 'css_classes' => 'ocap-abertura__selo', 'padding' => ocapitao_margens( 0, 0, 0 ) ), array( ocapitao_widget( 'ocapitao-selo' ) ), true ),
+		ocapitao_caixa( array( 'content_width' => 'full', 'width' => ocapitao_medida( 38, '%' ), 'width_mobile' => ocapitao_medida( 100, '%' ), 'css_classes' => 'ocap-abertura__selo', 'padding' => $sem ), array( ocapitao_widget( 'ocapitao-selo' ) ), true ),
 	) );
 	return array(
 		'inicio' => array( 'Início', array(
 			$topo, $abertura,
 			ocapitao_seccao( array( ocapitao_titulo( 'Preços', 'h2', 64, 44 ), ocapitao_widget( 'ocapitao-precario' ) ), array( '_element_id' => 'precos' ) ),
-			ocapitao_seccao( array( ocapitao_titulo( 'Onde estamos', 'h2', 64, 44 ), ocapitao_widget( 'ocapitao-contactos' ) ), array( '_element_id' => 'contactos', 'background_background' => 'classic', 'background_color' => '#F1F1EF' ) ),
+			ocapitao_inteira( 'ocapitao-revista', array( '_element_id' => 'revista' ) ),
+			ocapitao_inteira( 'ocapitao-contactos', array( '_element_id' => 'contactos' ) ),
 			$rodape,
 		) ),
 		'marcar' => array( 'Marcar hora', array(
@@ -87,14 +76,15 @@ function ocapitao_desenho_das_paginas(): array {
 	);
 }
 
-/** Cria as páginas que faltam. Não mexe nas que já existem, para não desfazer edições. */
-function ocapitao_criar_paginas(): array {
+/** Cria as páginas que faltam. Só repõe o desenho das que já existem se isso for pedido. */
+function ocapitao_criar_paginas( bool $repor = false ): array {
 	$criadas = array();
 	foreach ( ocapitao_desenho_das_paginas() as $caminho => [ $titulo, $dados ] ) {
-		if ( get_page_by_path( $caminho ) ) {
+		$pagina = get_page_by_path( $caminho );
+		if ( $pagina && ! $repor ) {
 			continue;
 		}
-		$id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => $caminho, 'post_title' => $titulo, 'comment_status' => 'closed' ), true );
+		$id = $pagina ? $pagina->ID : wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_name' => $caminho, 'post_title' => $titulo, 'comment_status' => 'closed' ), true );
 		if ( is_wp_error( $id ) ) {
 			continue;
 		}

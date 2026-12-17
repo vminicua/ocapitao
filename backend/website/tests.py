@@ -65,6 +65,15 @@ class WebsiteTests(TestCase):
         self.assertEqual((item.status, item.employee, item.scheduled_for), ("scheduled", self.ana, self.start))
         self.assertEqual((item.customer.phone, item.price), ("841234567", Decimal("150.00")))
 
+    def test_booking_without_a_service_waits_for_the_shop_to_choose(self):
+        data = self.booking(servico="")
+        self.assertEqual(import_booking(data)["estado"], "recebida")
+        item = Appointment.objects.get()
+        self.assertEqual((item.service.name, item.price, item.duration_minutes), ("Serviço por escolher", 0, 30))
+        self.assertFalse(item.service.active)
+        self.assertIn("Escolha o serviço", item.notes)
+        self.assertEqual([row["nome"] for row in build_snapshot()["servicos"]], ["Corte normal"])
+
     def test_deleted_booking_is_not_created_again(self):
         data = self.booking()
         import_booking(data)

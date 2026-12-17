@@ -92,6 +92,40 @@ function ocapitao_loja(): array {
 	return is_array( $loja ) ? $loja : array();
 }
 
+/** Ligações escolhidas no menu O Capitão do WordPress. Um campo vazio não aparece no site. */
+function ocapitao_ligacoes(): array {
+	$guardadas = get_option( 'ocapitao_ligacoes' );
+	return ( is_array( $guardadas ) ? $guardadas : array() ) + array(
+		'instagram' => '', 'facebook' => '', 'tiktok' => '', 'revista' => '', 'revista_capa' => '',
+		'mapa_texto' => '6HGR+8GQ Chinguize', 'mapa_ponto' => '-25.774162,32.591359',
+	);
+}
+
+/** O primeiro dia com horas livres com qualquer barbeiro, e essas horas. */
+function ocapitao_proximas_horas( int $quantas ): array {
+	if ( ! ocapitao_aberto_a_marcacoes() ) {
+		return array();
+	}
+	for ( $i = 0; $i <= 7; $i++ ) {
+		$dia    = ( new DateTimeImmutable( 'today', ocapitao_fuso() ) )->modify( "+$i day" )->format( 'Y-m-d' );
+		$contas = ocapitao_horas_do_pedido( '', '', $dia );
+		if ( ! is_wp_error( $contas ) && $contas['livres'] ) {
+			return array( 'dia' => $dia, 'daqui_a' => $i, 'horas' => array_slice( array_keys( $contas['livres'] ), 0, $quantas ) );
+		}
+	}
+	return array();
+}
+
+/** Esquece a loja: chave, agenda, vendas, contas, sessões e marcações. */
+function ocapitao_apagar_dados(): void {
+	global $wpdb;
+	delete_option( 'ocapitao_chave' );
+	delete_option( 'ocapitao_loja' );
+	foreach ( array( 'marcacoes', 'contas', 'sessoes', 'tentativas', 'agenda', 'vendas' ) as $nome ) {
+		$wpdb->query( 'DELETE FROM ' . ocapitao_tabela( $nome ) );
+	}
+}
+
 /** Serviços da loja, ou o menu oficial enquanto a loja não estiver ligada. */
 function ocapitao_servicos(): array {
 	$loja = ocapitao_loja();
